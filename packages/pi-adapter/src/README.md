@@ -254,7 +254,11 @@ model's `maxTokens`.
 on: `readContextFrom` scans `minEntryId: head.head` to the tail (`harness/context.js`, `rangeQuery`), as a SQL
 range on `runtime_pi_entries` (`storage/sqlite/storage.js`), and a context it keeps in memory drops the entries
 before a new head (`advanceRange`). The summary request itself is text: pi-durable serializes the summarized
-messages without their images (`serializeConversation`).
+messages without their images (`serializeConversation`). Between two compactions, though, every entry since the
+last one is loaded, images included, and the threshold counts tokens (the provider's usage of the last request,
+which holds only the images `requestImages` kept, plus pi-ai's ~1,200-token estimate an image after it): the
+images left out of requests no longer count. A thread reading many images with little text grows in memory
+until its text and kept images reach the threshold (upstream proposal 20 asks pi-durable to count image bytes).
 
 ## Submissions (`submissions.ts`, `answers.ts`)
 

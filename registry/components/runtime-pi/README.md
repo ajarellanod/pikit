@@ -280,8 +280,11 @@ before the window is full", has the evidence).
 **Limits.**
 - `requestImages` does not make the history smaller: until a compaction, every image stored since the last one is
   loaded to build each request, and only the body sent shrinks. What bounds that is compaction, which counts
-  tokens, not bytes (pi-ai estimates an image at ~1,200 tokens whatever its size): set `maxContextTokens` where
-  conversations read many images.
+  tokens, not bytes: the provider's count of the last request (which holds only the images kept) plus pi-ai's
+  estimate of what followed (~1,200 tokens an image, whatever its size). So the images left out no longer count
+  at all: a thread that reads images with little text between them grows in memory until its text, and the
+  images kept, pass the compaction threshold. Set `maxContextTokens` where conversations read many images; a
+  compaction triggered by the stored images' bytes is not there yet (upstream proposal 20).
 - One budget for every model: a model's own limits (pi-ai's `inputLimits`, a provider that takes 20 images) are
   not read; lower `requestImages` for them. A request refused as too large is not retried with a smaller cut.
 - Images in a nested call's result (a program's `executeTool`) are not the model's and are not touched.
