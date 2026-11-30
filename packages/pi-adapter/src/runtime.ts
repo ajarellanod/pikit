@@ -115,6 +115,8 @@ import { createAnswerLog } from "./answers.ts";
 import { AGENT_DELEGATION, type ConversationDelegations, createDelegation } from "./delegation.ts";
 import { runContext, toChord } from "./context.ts";
 import { harnessEnv } from "./execution.ts";
+import { compactionWithin, maxContextTokensProblem } from "./compaction.ts";
+import { DEFAULT_IMAGE_BUDGET, type ImageBudget, imageBudgetProblem, imagesExtension } from "./images.ts";
 import { checkedParts } from "./parts.ts";
 import type { WorkspaceProvider } from "./types.ts";
 import { isSettledInput, type SettledInput, settlementOf, toResult } from "./result.ts";
@@ -147,6 +149,20 @@ export interface DurableRuntimeOptions {
   skill?(name: string): AgentSkill | undefined;
   /** pi-ai 1.0's models: every model the agents may name (`provider/modelId`). */
   models: DurableModels;
+  /**
+   * How many images, and how many bytes of them, each model request carries (`images.ts`): past a trigger the oldest
+   * are left out down to the target, each replaced in that request by a text naming the file to read again; the
+   * stored transcript keeps them. Default `DEFAULT_IMAGE_BUDGET` (8 MiB down to 4 MiB, 100 images down to 80). Every
+   * conversation selects it, after its agent's extensions. A target not below its trigger throws.
+   */
+  requestImages?: ImageBudget;
+  /**
+   * Compact a conversation as if its model's window were at most this many tokens (`compaction.ts`): each model of a
+   * larger window gets a `settings.compaction.modelOverrides` entry moving its thresholds down, read live (a model
+   * the providers list later is bounded too). Absent: every model compacts by its own window. One not above
+   * `reserveTokens + keepRecentTokens` throws.
+   */
+  maxContextTokens?: number;
   /**
    * How long an extension's `offerTools` may take at an admission before it counts as failed (default
    * `OFFER_TIMEOUT_MS`): the conversation then keeps the tools that extension offered last, or none.
@@ -404,12 +420,23 @@ export function createDurableRuntime(options: DurableRuntimeOptions): DurableRun
 
   const keyOf = (id: ConversationId, requestId: string) => `${id}\u0000${requestId}`;
 
+  const budget = options.requestImages ?? DEFAULT_IMAGE_BUDGET;
+  const budgetProblem = imageBudgetProblem(budget);
+  if (budgetProblem !== undefined) throw new Error(`agent.runtime: requestImages: ${budgetProblem}`);
+  const maxContextTokens = options.maxContextTokens;
+  const contextProblem = maxContextTokens === undefined ? undefined : maxContextTokensProblem(maxContextTokens, options.settings?.compaction);
+  if (contextProblem !== undefined) throw new Error(`agent.runtime: ${contextProblem}`);
+  // Every conversation's last extension: each model request's images bounded, whatever its agent's extensions gave.
+  const requestImages = imagesExtension(budget, logger);
+  registry.install(requestImages);
+
   const config = new AgentConfigs({
     models: options.models,
     registry,
     tool: options.tool,
     extension: options.extension,
     skill: options.skill,
+    runtimeExtensions: [requestImages],
     // Each tool, section and hook runs with its conversation, its state and the run's requests in its context.
     scope: async (conversationId, ctx) => {
       const ref = await refOf(conversationId);
@@ -448,6 +475,22 @@ export function createDurableRuntime(options: DurableRuntimeOptions): DurableRun
             return (await provider.resolve(ref, context)).env;
           },
         }));
+
+  /**
+   * pi-durable's settings, with the runtime's queue modes (`openHarness`). With `maxContextTokens`, `compaction` is a
+   * getter: pi-durable reads its settings at each use, so the overrides follow the models the providers list then.
+   */
+  const fixed: HarnessSettings = { ...options.settings, steeringMode: "all", followUpMode: "all", afterFailedRun: "continue" };
+  const harnessSettings: HarnessSettings =
+    maxContextTokens === undefined
+      ? fixed
+      : {
+          ...fixed,
+          get compaction() {
+            const models = typeof options.models === "function" ? options.models() : options.models;
+            return compactionWithin(options.settings?.compaction, maxContextTokens, models.getModels());
+          },
+        };
 
   const harnessOf = (ctx: AppContext): Promise<Harness> => {
     if (closed) return Promise.reject(new Error("agent.runtime is closed"));
@@ -490,7 +533,7 @@ export function createDurableRuntime(options: DurableRuntimeOptions): DurableRun
         // the answer), but a failed run that took a steer, found after a crash, is grouped by placing
         // commit and its steer announced apart (submissions.ts says how steers will be grouped).
         // A run the model failed hands what is queued behind it to the next run, in the commit that ends it.
-        settings: { ...options.settings, steeringMode: "all", followUpMode: "all", afterFailedRun: "continue" },
+        settings: harnessSettings,
         ...(env !== undefined && { env }),
         now,
         // The host's wakeup resumes sleeping tasks (`whenIdle`), not a timer that keeps it alive; a change

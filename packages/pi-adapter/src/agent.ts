@@ -16,7 +16,8 @@
  *   location, as Pi's coding agent lists them, and the tool `skill` (`SKILL_TOOL`), which returns a
  *   skill's instructions. It comes right after the agent's tools, so a named extension may replace it.
  * - **The agent** of a conversation is its `pi.agent` document: the model, `instructions` (the system
- *   prompt), the agent's tool extension then its named extensions as the selection, in order, and the
+ *   prompt), the agent's tool extension then its named extensions as the selection, in order (then the
+ *   runtime's own, `runtimeExtensions`: the request's image budget), and the
  *   tools offered by name (the agent's, then each extension's). pi-durable reads it when it prepares
  *   each model request.
  * - **`agent.state`** is the `pikit.agent-state` document of the conversation: only what was updated,
@@ -208,6 +209,12 @@ export interface AgentConfigSource {
    * agent runs with (`CONVERSATION`, `AGENT_STATE`, `RUN_REQUESTS`); `context` itself when it has none.
    */
   scope(conversationId: ConversationId, context: ChordContext): Promise<ChordContext>;
+  /**
+   * The runtime's own extensions (`pikit.*`, installed by the runtime) every conversation selects, after its agent's
+   * named ones, in this order: pi-durable runs hooks in selection order, so theirs see what the agent's gave
+   * (`imagesExtension` bounds the images the request carries in the end).
+   */
+  runtimeExtensions?: readonly DurableExtension[] | undefined;
 }
 
 /**
@@ -353,7 +360,7 @@ export class AgentConfigs {
     const owners = new Map<string, DurableExtension | undefined>(tools.map((tool) => [tool.name, undefined]));
     for (const extension of turn.extensions) for (const tool of extension.tools ?? []) owners.set(tool.name, extension);
     const names = [...new Set(tools.map((tool) => tool.name))].filter((name) => isOffered(owners.get(name), name, offers));
-    const extensions = [extensionName(agent.name), ...selected.map((extension) => extension.name)];
+    const extensions = [extensionName(agent.name), ...selected.map((extension) => extension.name), ...(this.source.runtimeExtensions ?? []).map((extension) => extension.name)];
     const current = await tx.doc(AgentDoc, conversationId);
     const same =
       current.model?.provider === turn.model.provider &&

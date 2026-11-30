@@ -8,6 +8,8 @@
  * `call: <tool> <json arguments>` calls any tool with those arguments, and so does a tool result whose
  * first text is one (a chain of calls in one run). pi-durable places its
  * `pi.system` entries (instructions, tools) after the input, so "newest" skips system messages.
+ * A compaction's request (pi-durable's summarization prompt) is answered `summary: <n> characters`,
+ * so a summary stays short whatever it summarized (`scriptedSummary`).
  *
  * Neutral: it runs on every target (the workerd lane uses it).
  */
@@ -54,13 +56,29 @@ export interface ScriptedProviderOptions {
   atEnd?(): Promise<void> | undefined;
   /** Streams each answer at this many tokens a second, one token at a time (the answer as it is written). Default: at once. */
   tokensPerSecond?: number;
+  /** The model's context window, in tokens (pi-durable compacts by it). Default: pi-ai's faux one, 128,000. */
+  contextWindow?: number;
+}
+
+/** How pi-durable's compaction asks for a summary: its system prompt begins so. */
+const SUMMARIZATION = "You are a context summarization assistant.";
+
+/** Whether `request` is a compaction's (pi-durable's summarization prompt). */
+export function isSummaryRequest(request: ModelRequest): boolean {
+  const first = request.messages[0];
+  return first?.role === "system" && typeof first.content === "string" && first.content.startsWith(SUMMARIZATION);
+}
+
+/** What the scripted model answers a compaction's request: short, whatever it summarized. */
+function scriptedSummary(request: ModelRequest): string {
+  return `summary: ${request.messages.reduce((total, message) => total + textOf(message).length, 0)} characters`;
 }
 
 /** The scripted provider, model `<id>/scripted`. */
 export function scriptedProvider(options: ScriptedProviderOptions = {}): Provider {
   const faux = fauxProvider({
     provider: options.id ?? "faux",
-    models: [{ id: "scripted" }],
+    models: [{ id: "scripted", ...(options.contextWindow !== undefined && { contextWindow: options.contextWindow }) }],
     ...(options.tokensPerSecond !== undefined && { tokensPerSecond: options.tokensPerSecond, tokenSize: { min: 1, max: 1 } }),
   });
   const step: FauxResponseFactory = (context, streamOptions) => {
@@ -88,6 +106,7 @@ export function scriptedProvider(options: ScriptedProviderOptions = {}): Provide
 }
 
 function respond(context: ModelRequest): ReturnType<typeof fauxAssistantMessage> {
+  if (isSummaryRequest(context)) return fauxAssistantMessage(scriptedSummary(context));
   const last = [...context.messages].reverse().find((message) => message.role !== "system");
   if (last?.role === "user" && textOf(last) === "hold") return fauxAssistantMessage(fauxToolCall("hold", {}), { stopReason: "toolUse" });
   const call = last?.role === "user" ? /^call: (\S+)(?: (.+))?$/s.exec(textOf(last)) : null;
