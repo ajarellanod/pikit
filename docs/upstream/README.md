@@ -28,6 +28,7 @@ here with the Pi version.
 | 17 | pi-durable | [Conversations newest first](#17-conversations-newest-first) | The dashboard reads every page to show the latest conversations first | low | **partly shipped** in pi-durable 1.1.0 ([#10546](https://github.com/earendil-works/pi/issues/10546)): newest first by creation, not by last activity |
 | 18 | pi-durable | [Idle-context timer on workerd](#18-idle-context-timer-on-workerd) | A Durable Object would stay alive ten minutes after each run | medium | **shipped** in pi-durable 1.4.0 (not sent by pikit): retention timers are declined in Workers; `WORKERS_SETTINGS` removed |
 | 19 | pi-ai | [OAuth refresh and `toAuth` in a bundle](#19-pi-ai-oauth-refresh-and-toauth-in-a-bundle) | A Worker carries every OAuth flow to use one subscription | medium | draft ([file](pi-ai-oauth-static-load.md)); worked around in the adapter (`oauth-flows.ts`) |
+| 20 | pi-durable | [Request size and images](#20-request-size-and-images) | A thread of images runs a Durable Object out of memory | **high** | draft (here); worked around in the adapter (`images.ts`, `compaction.ts`); upstream [#10162](https://github.com/earendil-works/pi/issues/10162) is open |
 
 Contributions we could offer instead of asking: a Postgres backend of pi-durable's `Storage`
 ([storage-postgres](../../features/storage-postgres.md)). A Durable Object example is no longer one:
@@ -427,6 +428,29 @@ When the adapter's Pi pins move (`packages/pi-adapter/package.json`):
   [pi-ai-oauth-static-load.md](pi-ai-oauth-static-load.md).
 - **If sent:** the `import.meta.url` crash is a concrete one-line bug; the rest is a design request,
   for Discord first.
+
+## 20. Request size and images
+- **Problem.** pi-durable keeps every image of a conversation and sends all of them with every model request.
+  pi-ai's catalog declares `inputLimits.maxRequestBytes` (32 MiB for Anthropic) and `images.maxPerRequest`
+  (100 / 600), but nothing reads them (`models.md`: "Pi does not yet rewrite or reject history based on
+  them"). Compaction counts tokens and estimates an image at 4,800 characters (~1,200 tokens) whatever its
+  bytes, so on a 1M-token model it waits for ~950k tokens while the bytes grow.
+- **Evidence.** A pikit project on Cloudflare (128 MB per Durable Object): a designer's thread read 178 rendered
+  frames (25 MB of base64); each request was 27 MB with 883k input tokens, and building it ran the object out
+  of memory on every turn ("the host stopped while the model was answering, on attempt 4"). Pi
+  [#10162](https://github.com/earendil-works/pi/issues/10162) ("Too many images in request: 31 > 30") and Codex
+  [#30441](https://github.com/openai/codex/issues/30441) are the same blind spot.
+- **pikit meanwhile.** `packages/pi-adapter/src/images.ts`: a `beforeRequest` hook every conversation selects
+  last bounds the images of each request (8 MiB down to 4 MiB, 100 down to 80, oldest first, in steps that keep
+  the prompt cache; each image left out a text in place naming the file), as Claude Code and OpenCode do.
+  `compaction.ts`: `maxContextTokens` derives `compaction.modelOverrides` so a large-window model compacts
+  earlier.
+- **Ask.** (1) Enforce the model's `inputLimits` when building a request: cut the oldest images (or the request)
+  to `maxRequestBytes` and `images.maxPerRequest`, with hysteresis, and compact-and-retry on a 413 or a
+  too-many-images error instead of failing for good. (2) Count image bytes in compaction's estimate (bytes / 4,
+  or a threshold of stored image bytes), so a thread of images compacts. With both, pikit's hook and override
+  go.
+- **If sent:** a design request: Discord first, citing #10162.
 
 ---
 

@@ -289,7 +289,9 @@ suite").
 One pi-durable `Extension` per name (`defineExtension` from `@pikit/pi-adapter/extensions`): system
 prompt sections, hooks on model requests, tool calls and compaction, tool wrappers, durable tasks,
 tools. An agent runs with the ones it names, in order, after its own tools. Names starting with
-`pikit.` are the runtime's. `offerTools(extension, offered)` (same subpath) lets one choose, per
+`pikit.` are the runtime's: every conversation selects `pikit.request-images` after its agent's
+extensions, so its `beforeRequest` hook runs last and bounds the images each request carries (runtime-pi's
+`requestImages`), those an extension's hook added included. `offerTools(extension, offered)` (same subpath) lets one choose, per
 conversation, which of its tools the agent has: `offered(conversation, ctx)` answers names (or
 `undefined` for all), asked by the runtime at each admission before its commit and kept in the
 conversation's `ConversationDoc.offered`. Guarantees: a tool not offered is never sent to the model,

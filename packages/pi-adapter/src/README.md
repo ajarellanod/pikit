@@ -9,7 +9,7 @@ gives components Pi's tools, models, MCP client and execution environments by su
 
 | Export | File | What | Targets |
 |---|---|---|---|
-| `.` | `index.ts` | `createDurableRuntime` (`runtime.ts`); `createObserver`, `agent.observe` on pi-durable (`observe.ts`); `openDurableStorage` (`sql.ts`); `modelsFrom`, `modelRefOf` (`models.ts`); `createModelComplete`, `model.complete` over those models (`complete.ts`); `nextWakeAt`, `nextWakeAtOf`, `driveSlice` (`wakeups.ts`); `harnessEnv`; `loginInteraction`; the capability types (`types.ts`) and Pi's types | every |
+| `.` | `index.ts` | `createDurableRuntime` (`runtime.ts`); `createObserver`, `agent.observe` on pi-durable (`observe.ts`); `openDurableStorage` (`sql.ts`); `modelsFrom`, `modelRefOf` (`models.ts`); `createModelComplete`, `model.complete` over those models (`complete.ts`); `boundImages`, `DEFAULT_IMAGE_BUDGET`, `omittedImageText` (`images.ts`) and `compactionWithin` (`compaction.ts`): "Images in a request", "Compacting before the window is full"; `nextWakeAt`, `nextWakeAtOf`, `driveSlice` (`wakeups.ts`); `harnessEnv`; `loginInteraction`; the capability types (`types.ts`) and Pi's types | every |
 | `./tools` | `tools/index.ts` | `defineTool` (what a `tool-*` component writes its tool with: tool-fetch and tool-websearch-brave are the references), pi-durable's `read`/`write`/`edit`/`bash` factories (each `tool-*` component sets their replay) (`tools/README.md`) | every |
 | `./mcp` | `mcp.ts` | pi-mcp's client, `mcpHttpTransport`, `mcpToolName`, `mcpTool` (provided at setup, described at start) | every |
 | `./execution` | `execution.ts` | pi-durable's `ExecutionEnv` types and helpers (`LineScanner` and the decoders an environment scans with); `harnessEnv`, `atCwd` | every |
@@ -139,7 +139,8 @@ and a Durable Object (storage-do). pi-durable's own storage conformance passes o
   `RUN_REQUESTS` (the runtime's `scope`). An agent's `skills` are an extension of the runtime's,
   `pikit.skills.<agent>.<hash>` (one per set of skills), selected right after the agent's own: a
   section listing them as Pi's coding agent does, and the replay-safe tool `skill` that returns one's
-  instructions. **The definition owns `pi.agent`** (SPEC §6): each of those applies
+  instructions. Last comes the runtime's own `pikit.request-images` (`runtimeExtensions`: "Images in a
+  request" below), in every conversation. **The definition owns `pi.agent`** (SPEC §6): each of those applies
   rebuilds it from `prepare` and writes it when it differs, so a `configure()` made on the
   conversation directly is undone at the next one; a live change goes through `agent.state` or the
   data `prepare` reads.
@@ -214,6 +215,46 @@ and a Durable Object (storage-do). pi-durable's own storage conformance passes o
   handed, through the Harness instead of a call's `api` (`tasksOf`: one code path, one scope).
   `progress` also says when the call that started the task first ran (`startedAt`, its task record).
   `DurableRuntime.status` says whether a run goes and how many messages wait (`pi.live`, `pi.inbox`).
+
+## Images in a request (`images.ts`)
+
+pi-durable keeps every image in the conversation (a `read` of a PNG, a person's attachment) and sends all of
+them with every model request; pi 1.6 reads none of a model's `inputLimits` (`maxRequestBytes`,
+`images.maxPerRequest`), and compaction counts an image as ~1,200 tokens whatever its bytes. A thread that read
+178 rendered frames sent 27 MB a request and ran its Durable Object out of memory on every turn.
+
+`createDurableRuntime` installs `imagesExtension` (`pikit.request-images`) and every conversation selects it
+last (`AgentConfigs`' `runtimeExtensions`). Its `beforeRequest` hook runs after the agent's extensions' (pi-durable
+calls the hooks of the selected extensions in selection order, `agentHooks`, and each sees the messages the
+previous one returned), so it bounds what the request carries in the end: `boundImages(messages, budget)` replays
+the images oldest first and, whenever the kept ones pass a trigger, leaves the oldest out until they are back
+under the target (`requestImages`, default `DEFAULT_IMAGE_BUDGET`: 8 MiB of base64 down to 4 MiB, 100 images down
+to 80; a target not below its trigger throws). The cut is a prefix that moves in steps of `trigger - target`, so
+the provider's prompt cache holds between moves. Each image left out becomes, in place (the same tool result, its
+call id and other text kept), a text naming the `path` argument of the call that read it, saying whether the
+model answered after it (seen) or not. Only that request changes: the stored transcript keeps every image, and
+the next request computes the same cut from it. Each request that left images out is logged (info, `omitted`,
+`omittedBytes`). Images in a nested call's result (`executeTool`) are not the model's and are not touched.
+
+## Compacting before the window is full (`compaction.ts`)
+
+`maxContextTokens` (unset by default) compacts a conversation as if its model's window were at most that many
+tokens: `compactionWithin` gives pi-durable's `settings.compaction.modelOverrides` an entry for every model whose
+`contextWindow` exceeds it, `reserveTokens = contextWindow - maxContextTokens + reserveTokens` (the model's own
+entry's, else the general one, else pi-durable's 16,384), which pi-durable reads at the threshold check, after an
+overflow and when a compaction selects its cut. So the blocking threshold is `maxContextTokens - reserveTokens`,
+the background one `backgroundTokens` below it, and `keepRecentTokens` is unchanged. Models are read from
+`models.getModels()` each time pi-durable reads its settings (a getter: settings are read live), so a model a
+provider lists later is bounded too; a provider-failover chain (window: its first model's) and an account are
+models like any other. A value not above `reserveTokens + keepRecentTokens` throws. A compaction's summary may
+take up to `0.8 x reserveTokens` output tokens, capped by the model's `maxTokens`: with a derived reserve, the
+model's `maxTokens`.
+
+**It bounds memory, not only tokens.** To build a request pi-durable reads the context from the newest compaction
+on: `readContextFrom` scans `minEntryId: head.head` to the tail (`harness/context.js`, `rangeQuery`), as a SQL
+range on `runtime_pi_entries` (`storage/sqlite/storage.js`), and a context it keeps in memory drops the entries
+before a new head (`advanceRange`). The summary request itself is text: pi-durable serializes the summarized
+messages without their images (`serializeConversation`).
 
 ## Submissions (`submissions.ts`, `answers.ts`)
 
@@ -305,4 +346,8 @@ log's feed suite, idempotent appends), `prepare` (and
 extension's, a name two extensions provide), `usage`, `conformance` (the contracts' `agent.runtime` suite, every
 case), `pi-facts` (the pi-durable behaviours relied on: duplicate admission, follow-up batching,
 checkpoint shapes, `afterFailedRun`, sleeping tasks, previews before storage…), `sql`, `wakeups`, `models`, `credentials`, `execution`, `mcp`,
-`tools/*`. `test-support.ts` (not exported) is the scripted runtime worker they share.
+`tools/*`, `images` (the cut, and through the runtime: by default, configured, after an agent's own
+`beforeRequest`), `compaction` (the overrides, and a 1M-token model compacting at `maxContextTokens`, not
+without it, and for a model listed after pi-durable opened). `test-support.ts` (not exported) is the scripted
+runtime worker they share. The scripted model (`./testing`) takes a `contextWindow` and answers a compaction's
+request with a short summary (`isSummaryRequest` tells one).

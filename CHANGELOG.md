@@ -38,6 +38,16 @@ line names its area.
 
 ### Components
 
+- runtime-pi: long conversations stay bounded (README, "Long conversations"). Every agent's model request
+  carries its newest images within `requestImages` (config; default 8 MiB of base64 down to 4 MiB, 100 images
+  down to 80, each target below its trigger): past a trigger the oldest are left out, in steps so the prompt
+  cache holds, each replaced in that request by a text naming the file to read again and whether the model saw
+  it; the transcript keeps them. A designer's thread of 178 frames sent 27 MB a request and ran its Durable
+  Object out of memory on every turn. And `compaction.maxContextTokens` (config, unset by default): a
+  conversation compacts as if its model's window were at most that many tokens (a 1M-token model at ~950k
+  otherwise), provider-failover chains included; after a compaction pi-durable loads only the entries from the
+  summary on, so it bounds the object's memory too. Upgrade runtime-pi and the vendored kit together
+  (`pikit upgrade`): the new config needs this `@pikit/pi-adapter`.
 - execution-gondolin: read-only reference mounts ([features/agent-sandboxes.md](features/agent-sandboxes.md),
   "Read-only reference mounts"). `readOnlyMounts` (the base's or a profile's, a profile's map replacing
   the base's whole; default none) maps a guest path to a host directory (relative to the working
@@ -377,6 +387,14 @@ line names its area.
   (`call: <tool> <json>`).
 
 ### Pi adapter (`@pikit/pi-adapter`)
+
+- Each model request's images are bounded (`images.ts`): the runtime installs `pikit.request-images` and every
+  conversation selects it after its agent's extensions, so its `beforeRequest` hook runs last;
+  `DurableRuntimeOptions.requestImages` (default `DEFAULT_IMAGE_BUDGET`), `boundImages`, `omittedImageText`.
+  `maxContextTokens` (`compaction.ts`, `compactionWithin`): models of a larger window get pi-durable
+  `compaction.modelOverrides` that compact them as if their window were that, read live from the models. A
+  conversation's `pi.agent` now lists `pikit.request-images` last (rewritten once, at its next admission). The
+  scripted test model takes a `contextWindow` and answers a compaction's request short (`isSummaryRequest`).
 
 - On Pi 1.6.0 (`chord`, `pi-ai`, `pi-durable` and `pi-mcp` 1.6.0, exact pins), from 1.5.0. A
   conversation database a 1.6.0 Harness wrote is not meant to be opened by an older one

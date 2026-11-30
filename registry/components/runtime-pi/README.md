@@ -221,6 +221,73 @@ one already or runs again: either way the run continues from the storage.
 object is evicted between a run's end and its log, the next opening of pi-durable (the next handler
 run, at the latest) logs and announces it.
 
+## Long conversations
+
+Two bounds keep what a long conversation sends the model, and the memory that builds it, in check. They apply to
+every agent, with nothing to name.
+
+**Images in a request** (`requestImages`). pi-durable keeps every image of a conversation (a `read` of a PNG, a
+screenshot, a person's attachment) and sends all of them with every model request, and Pi reads none of a model's
+request limits. In production a designer's thread read 178 rendered frames (25 MB of base64): every request was
+27 MB, and building it ran the conversation's Durable Object (128 MB) out of memory on every turn. So each request
+carries its newest images within bounds: replayed oldest first, once the kept ones pass a trigger the oldest are
+left out until they are back under the target.
+
+| Config | Default | |
+|---|---|---|
+| `requestImages.triggerBytes` | 8 MiB (8,388,608) | base64 bytes past which the oldest are left out... |
+| `requestImages.targetBytes` | 4 MiB (4,194,304) | ...until the kept ones are at most this |
+| `requestImages.triggerCount` | 100 | images past which the oldest are left out (Anthropic's limit for its 200k-window models)... |
+| `requestImages.targetCount` | 80 | ...until at most this many are kept |
+
+For a provider that takes 30 images a request at most:
+
+```json
+"runtime-pi": { "requestImages": { "triggerCount": 30, "targetCount": 20 } }
+```
+
+- **The cut moves in steps**: only once the newer images add `trigger - target` again (~4 MiB, or 20 images), so
+  between two moves every request begins the same and the provider's prompt cache holds. A target must be below
+  its trigger: start refuses otherwise.
+- **In place**: an image of a tool result becomes a text in that same result, naming the file to read again (the
+  call's `path` argument) and whether the model has seen it ("You saw it before, and what you concluded from it
+  still stands...") or not ("You have not seen it: newer images filled the room..."), worded so the model does
+  not re-read them all. An image of a person's message becomes the same text without a file.
+- **Only the request changes**: the transcript (and the dashboard) keeps every image, and the next request
+  computes the same cut from it. Each request that left images out is logged (info: `omitted`, `omittedBytes`).
+- **After the agent's extensions**: it is the runtime's own extension, `pikit.request-images`, which every
+  conversation selects after its agent's (pi-durable runs `beforeRequest` hooks in that order), so images an
+  extension adds are bounded too.
+
+**Compacting before the window is full** (`compaction.maxContextTokens`, unset by default). pi-durable compacts a
+conversation by its model's window: with a 1M-token model (`anthropic/claude-opus-5-5`), at ~950k tokens, and every
+request carries the whole history until then. With `maxContextTokens`, every model whose window is larger compacts
+as if its window were that: past `maxContextTokens - 16,384` tokens (pi-durable's reserve) the next request waits
+for a compaction, and one starts in the background from 32,768 tokens below that. A provider-failover chain
+compacts by its first model's window, so it is bounded the same way; a smaller model keeps its own window.
+
+A 1M-token model compacting as a 200k one does:
+
+```json
+"runtime-pi": { "compaction": { "maxContextTokens": 200000 } }
+```
+
+It must be above 36,384 (the reserve plus the 20,000 tokens pi-durable keeps verbatim): start refuses otherwise.
+After a compaction pi-durable reads only the entries from the summary on to build a request, so it also bounds the
+memory a conversation's object holds, not only the tokens it sends (`@pikit/pi-adapter`'s README, "Compacting
+before the window is full", has the evidence).
+
+**Limits.**
+- `requestImages` does not make the history smaller: until a compaction, every image stored since the last one is
+  loaded to build each request, and only the body sent shrinks. What bounds that is compaction, which counts
+  tokens, not bytes (pi-ai estimates an image at ~1,200 tokens whatever its size): set `maxContextTokens` where
+  conversations read many images.
+- One budget for every model: a model's own limits (pi-ai's `inputLimits`, a provider that takes 20 images) are
+  not read; lower `requestImages` for them. A request refused as too large is not retried with a smaller cut.
+- Images in a nested call's result (a program's `executeTool`) are not the model's and are not touched.
+- A summary may be as long as the model's `maxTokens` (pi-durable allows 80% of the reserve, which
+  `maxContextTokens` makes large); the summary prompt asks for a concise one.
+
 ## Pi extensions
 
 Not supported: running unmodified Pi coding-agent extensions was dropped with the move to
@@ -359,7 +426,8 @@ agents that share one list it (`const shared = ["memory", "guard"]`). An extensi
 it, and run with `CONVERSATION`, `AGENT_STATE` and `RUN_REQUESTS` like the agent's (its sections and
 hooks too); one of the same name as an agent's tool replaces it. Its state is a document
 (`defineDoc`, committed with the transcript, surviving restarts) or the app's `storage.sql`. Names
-starting with `pikit.` are the runtime's own.
+starting with `pikit.` are the runtime's own (`pikit.request-images`, which every conversation selects after
+the agent's extensions: "Long conversations" above).
 
 **Which tools a conversation is offered.** An extension may choose, per conversation, which of its
 tools the agent has (memory-recall's and tool-space-files' `project_*` tools in a project's space,
@@ -464,6 +532,11 @@ the start failures, and the extension's state across a restart. `offer-tools.tes
 running, asked again at each admission, kept across a restart (a resumed run offered the same
 without asking), a failing choice closed then keeping its last answer, and nothing asked when no
 extension declares one.
+
+`long-conversations.test.ts` takes the two bounds through a real App: a tool returning 101 images and what the
+model is sent next (80, the 21 older a text naming the call's path, unseen then seen) with no config and an
+agent naming no extension, `requestImages` configured, a conversation on a 1M-token scripted model compacting
+once past `compaction.maxContextTokens` and not without it, and the start failures.
 
 `component.json` is generated from `setup` by the CLI (`pikit registry validate`) and is not written
 by hand; the test "what setup declares" pins it.
