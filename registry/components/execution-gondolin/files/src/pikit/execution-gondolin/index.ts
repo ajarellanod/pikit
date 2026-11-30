@@ -37,7 +37,7 @@
  * - reaches only its machine's `allowedHosts` (and its secrets' hosts) over HTTP(S); nothing else
  *   leaves the VM. A secret is read through the `secrets` capability at each boot and command; the
  *   guest holds a placeholder in `$NAME`, which the host replaces in requests to that secret's hosts
- *   only (SPEC C7). A VM has only its machine's secrets, never another agent's. No value is logged.
+ *   only, in its `headers` only (`authorization` by default; any other is refused) (SPEC C7). A VM has only its machine's secrets, never another agent's. No value is logged.
  * - with `proposals` installed (proposals-local: self-improvement on a server), reaches the proposals
  *   repository with `git`, at `file://<its path>` as the steward is told, rewritten in the guest to a
  *   host that exists only there and that this process answers with the repository's `serve`: the
@@ -81,6 +81,7 @@ import { prepareImages } from "./image.ts";
 import { Mounts } from "./paths.ts";
 import { Pool, Slot } from "./pool.ts";
 import { Retention, type RetentionLog } from "./retention.ts";
+import { DEFAULT_SECRET_HEADERS } from "./secret-headers.ts";
 import { GondolinSnapshots, SnapshotsConfig } from "./snapshots.ts";
 
 /**
@@ -88,6 +89,9 @@ import { GondolinSnapshots, SnapshotsConfig } from "./snapshots.ts";
  * `Object.prototype`'s special keys, so no record of secrets, here or in Gondolin, reads one.
  */
 const VARIABLE = "^(?!(?:__proto__|constructor|prototype)$)[A-Za-z_][A-Za-z0-9_]*$";
+
+/** A header name as `Headers` gives it: an HTTP token, lowercase (`authorization`, `x-api-key`). */
+const HEADER = "^[a-z0-9!#$%&'*+.^_`|~-]+$";
 
 /** An agent's name, as `@pikit/contracts` checks it (`defineAgent`): the keys of `agents`. */
 const AGENT_NAME = "^[a-z][a-z0-9]*(-[a-z0-9]+)*$";
@@ -99,6 +103,8 @@ const secretList = (options = {}) =>
     Type.Object({
       name: Type.String({ pattern: VARIABLE }),
       hosts: Type.Array(Type.String({ minLength: 1 }), { minItems: 1 }),
+      /** The headers its placeholder is replaced in; one in any other is refused. Absent: `["authorization"]`. */
+      headers: Type.Optional(Type.Array(Type.String({ pattern: HEADER }), { minItems: 1 })),
     }),
     options,
   );
@@ -154,8 +160,9 @@ const Config = Type.Object({
   allowedHosts: hostList({ default: [] }),
   /**
    * Secrets the guest may use without seeing them: `$NAME` holds a placeholder, which the host replaces
-   * with the value of `NAME` in `secrets` in the headers of requests to `hosts` only (reachable even
-   * when not in `allowedHosts`).
+   * with the value of `NAME` in `secrets` in the `headers` (default `["authorization"]`) of requests to
+   * `hosts` only (reachable even when not in `allowedHosts`); a request with it in another header is
+   * refused (`403`).
    */
   secrets: secretList({ default: [] }),
   /** Each VM's memory (QEMU's syntax: `512M`, `2G`) and CPUs. */
@@ -394,7 +401,7 @@ export function createExecutionGondolin(launcher: GuestLauncher) {
             allowedHosts,
             secrets: own.flatMap((secret) => {
               const value = values[secret.name];
-              return value ? [{ name: secret.name, hosts: secret.hosts, value }] : [];
+              return value ? [{ name: secret.name, hosts: secret.hosts, headers: secret.headers ?? DEFAULT_SECRET_HEADERS, value }] : [];
             }),
             memory: profile?.memory ?? config.memory,
             cpus: profile?.cpus ?? config.cpus,

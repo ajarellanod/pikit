@@ -21,7 +21,7 @@ import { createWorkspaceConformance } from "@pikit/pi-adapter/testing";
 import { doctor } from "./doctor.ts";
 import { FakeLauncher } from "./fake-guest.test-support.ts";
 import { SandboxCache } from "./cache.ts";
-import { archProblem, GondolinGuest, gitConfig, imageFile, proposalsHook, staleImages, vfsMounts } from "./gondolin.ts";
+import { archProblem, GondolinGuest, gitConfig, imageFile, networkHooks, proposalsHook, staleImages, vfsMounts } from "./gondolin.ts";
 import { BUILD_PREFIX, buildConfig, buildName, staleBuilds } from "./image.ts";
 import { type GuestSpec, PROPOSALS_HOST, PROPOSALS_URL } from "./guest.ts";
 import { createExecutionGondolin, holdsWorkingDirectory, IMAGE_DIR, KEEP_SANDBOXES, PROFILE_WARNING, TMP_DIR, USED_DIR } from "./index.ts";
@@ -690,7 +690,7 @@ test("secrets: read through `secrets` at boot and at each command, given to the 
 
   const guest = s.launcher.guests[0];
   // NPM_TOKEN is not set: left out of this VM, with a warning that names it and holds no value.
-  expect(guest?.spec.secrets).toEqual([{ name: "GITHUB_TOKEN", hosts: ["api.github.com"], value: "ghp_real-value-1" }]);
+  expect(guest?.spec.secrets).toEqual([{ name: "GITHUB_TOKEN", hosts: ["api.github.com"], headers: ["authorization"], value: "ghp_real-value-1" }]);
   expect(guest?.refreshes).toEqual([
     { GITHUB_TOKEN: "ghp_real-value-1", NPM_TOKEN: undefined },
     { GITHUB_TOKEN: "ghp_rotated-value-2", NPM_TOKEN: undefined },
@@ -753,7 +753,7 @@ test("a profile's secret reaches only that agent's VMs, also after a rotation; t
   const [base, dev] = s.launcher.guests;
   expect(base?.spec.secrets).toEqual([]);
   expect(base?.spec.allowedHosts).toEqual([]);
-  expect(dev?.spec.secrets).toEqual([{ name: "GH_TOKEN", hosts: ["api.github.com"], value: "ghp_value-1" }]);
+  expect(dev?.spec.secrets).toEqual([{ name: "GH_TOKEN", hosts: ["api.github.com"], headers: ["authorization"], value: "ghp_value-1" }]);
   // The pool reads every agent's secrets; each VM keeps only those it booted with (GondolinGuest.refreshSecrets, below).
   expect(dev?.refreshes.at(-1)).toEqual({ GH_TOKEN: "ghp_value-2", NPM_TOKEN: undefined });
   // NPM_TOKEN is unset, but neither VM has it: no warning yet. The analyst's VM names it.
@@ -782,6 +782,110 @@ test("GondolinGuest.refreshSecrets updates and removes only the secrets the VM b
 
   expect(calls).toEqual(["update GH_TOKEN", "delete GH_TOKEN"]);
   expect(secretManager.listSecrets().map((secret) => [secret.name, secret.deleted])).toEqual([["GH_TOKEN", true]]);
+});
+
+/**
+ * A VM's network as Gondolin's real `createHttpHooks` makes it (`networkHooks`), and what one request
+ * becomes: what would leave the host (its URL, headers and body after Gondolin's substitution), the
+ * host's own answer, or Gondolin's refusal.
+ */
+function network(secrets: { name: string; hosts: string[]; headers: string[]; value: string }[]) {
+  const { httpHooks, env } = networkHooks({ allowedHosts: [], secrets });
+  const send = async (url: string, headers: Record<string, string>, body?: string) => {
+    const answer = await (httpHooks.onRequest as (request: Request) => Promise<Request | Response | undefined>)(
+      new Request(url, { method: body === undefined ? "GET" : "POST", headers, ...(body !== undefined && { body }) }),
+    ).catch((error: Error) => error);
+    if (answer instanceof Error) return { refusedBy: "gondolin", message: answer.message };
+    if (answer instanceof Response) return { status: answer.status, text: await answer.text() };
+    const request = answer as Request;
+    return { sent: { url: request.url, headers: Object.fromEntries(request.headers), body: request.body === null ? undefined : await request.text() } };
+  };
+  return { env, send };
+}
+
+const basic = (credentials: string) => `Basic ${Buffer.from(credentials).toString("base64")}`;
+
+test("a secret's value goes only in its headers: Authorization by default (Bearer and Basic), x-api-key when named; any other header is refused by the host, nothing sent", async () => {
+  const { env, send } = network([
+    { name: "GH_TOKEN", hosts: ["api.github.com"], headers: ["authorization"], value: "ghp_real-value" },
+    { name: "API_KEY", hosts: ["api.example.com"], headers: ["x-api-key"], value: "key_real-value" },
+  ]);
+  const gh = env.GH_TOKEN as string;
+  const key = env.API_KEY as string;
+
+  // Where it is named: replaced.
+  expect(await send("https://api.github.com/user", { authorization: `Bearer ${gh}` })).toMatchObject({ sent: { headers: { authorization: "Bearer ghp_real-value" } } });
+  expect(await send("https://api.github.com/user", { authorization: basic(`x-access-token:${gh}`) })).toMatchObject({ sent: { headers: { authorization: basic("x-access-token:ghp_real-value") } } });
+  expect(await send("https://api.example.com/v1", { "X-Api-Key": key })).toMatchObject({ sent: { headers: { "x-api-key": "key_real-value" } } });
+
+  // Anywhere else, to the secret's own host: refused by the host, naming the secret and its headers, holding no value and no placeholder.
+  const refusals = [
+    ["https://api.github.com/user", { "User-Agent": `curl ${gh}` }, "GH_TOKEN", "header authorization", "user-agent"],
+    ["https://api.github.com/user", { "X-Anything": gh }, "GH_TOKEN", "header authorization", "x-anything"],
+    ["https://api.github.com/user", { Referer: `https://example.com/?t=${gh}` }, "GH_TOKEN", "header authorization", "referer"],
+    ["https://api.github.com/user", { "Proxy-Authorization": basic(`u:${gh}`) }, "GH_TOKEN", "header authorization", "proxy-authorization"],
+    ["https://api.example.com/v1", { Authorization: `Bearer ${key}` }, "API_KEY", "header x-api-key", "authorization"],
+    ["https://api.example.com/v1", { Authorization: basic(`u:${key}`) }, "API_KEY", "header x-api-key", "authorization"],
+    // With an allowed header beside it: still refused, as a whole.
+    ["https://api.example.com/v1", { "X-Api-Key": key, "X-Echo": key }, "API_KEY", "header x-api-key", "x-echo"],
+    // Toward a host the secret does not name: refused here too (Gondolin would refuse it as well).
+    ["https://elsewhere.example.org/", { "User-Agent": gh }, "GH_TOKEN", "header authorization", "user-agent"],
+  ] as const;
+  for (const [url, headers, secret, allowed, header] of refusals) {
+    const answer = await send(url, headers);
+    expect({ headers, answer }).toEqual({
+      headers,
+      answer: { status: 403, text: `execution-gondolin: the secret ${secret} goes only in the ${allowed}, and this request has it in ${header}: refused, nothing was sent\n` },
+    });
+  }
+
+  // In its header, toward a host it does not name: Gondolin refuses it.
+  expect(await send("https://elsewhere.example.org/", { authorization: `Bearer ${gh}` })).toEqual({ refusedBy: "gondolin", message: "secret GH_TOKEN not allowed for host: elsewhere.example.org" });
+
+  // What Gondolin never decodes or rewrites leaves as the guest wrote it, the placeholder and no value:
+  // base64 in another header, the query, the body.
+  const untouched = [
+    await send("https://api.github.com/user", { "x-other": Buffer.from(gh).toString("base64") }),
+    await send(`https://api.github.com/user?token=${gh}`, {}),
+    await send("https://api.github.com/user", { "content-type": "text/plain" }, `token=${gh}`),
+  ];
+  expect(untouched.map((answer) => "sent" in answer)).toEqual([true, true, true]);
+  expect(JSON.stringify(untouched)).not.toContain("real-value");
+  expect(JSON.stringify(untouched)).toContain(gh);
+});
+
+test("a secret whose placeholder starts another's ($GH, $GH_TOKEN) is told apart, as Gondolin replaces them", async () => {
+  const { env, send } = network([
+    { name: "GH", hosts: ["api.github.com"], headers: ["x-gh"], value: "gh_real-value" },
+    { name: "GH_TOKEN", hosts: ["api.github.com"], headers: ["authorization"], value: "ghp_real-value" },
+  ]);
+  expect((env.GH_TOKEN as string).startsWith(env.GH as string)).toBe(true);
+
+  expect(await send("https://api.github.com/", { authorization: `Bearer ${env.GH_TOKEN}`, "x-gh": `${env.GH}` })).toMatchObject({
+    sent: { headers: { authorization: "Bearer ghp_real-value", "x-gh": "gh_real-value" } },
+  });
+  expect(await send("https://api.github.com/", { authorization: `Bearer ${env.GH}.x` })).toMatchObject({ status: 403 });
+  expect(await send("https://api.github.com/", { "x-gh": `${env.GH_TOKEN}` })).toMatchObject({ status: 403 });
+});
+
+test("a secret's headers: absent, [\"authorization\"] in its VM's spec; named, those; lowercase header names, at least one, the base's or a profile's", async () => {
+  const values: Record<string, string | undefined> = { GH_TOKEN: "ghp_value", API_KEY: "key_value" };
+  const s = await started(
+    { secrets: [{ name: "GH_TOKEN", hosts: ["api.github.com"] }, { name: "API_KEY", hosts: ["api.example.com"], headers: ["x-api-key", "authorization"] }] },
+    { providers: [secretsOf(values)] },
+  );
+  await run(await s.env("1"), "true");
+  expect(s.launcher.guests[0]?.spec.secrets.map(({ name, headers }) => ({ name, headers }))).toEqual([
+    { name: "GH_TOKEN", headers: ["authorization"] },
+    { name: "API_KEY", headers: ["x-api-key", "authorization"] },
+  ]);
+  await s.app.stop();
+
+  for (const headers of [[], ["Authorization"], [""], ["x api-key"], ["x-api-key:"], "authorization"]) {
+    const secrets = [{ name: "GH_TOKEN", hosts: ["api.github.com"], headers }];
+    expect({ headers, refused: await started({ secrets }, { providers: [secretsOf(values)] }).then((t) => (t.app.stop(), false), () => true) }).toEqual({ headers, refused: true });
+    expect({ headers, refused: await started({ agents: { developer: { secrets } } }, { providers: [secretsOf(values)] }).then((t) => (t.app.stop(), false), () => true) }).toEqual({ headers, refused: true });
+  }
 });
 
 test("agents' keys are agent names: anything else, or a field that is global only, is refused at start", async () => {

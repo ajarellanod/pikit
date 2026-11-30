@@ -12,7 +12,8 @@
  *   `rootfs.size`: a larger qcow2 overlay, then `resize2fs` in the guest).
  * - **Network**: `createHttpHooks` with `allowedHosts` exactly as given (an empty list denies every
  *   host: Gondolin answers 403), and each secret as a placeholder in `$NAME`, replaced by the host in
- *   the headers of requests to that secret's hosts only. Gondolin passes only HTTP and TLS, through its
+ *   the headers named for it (`secret-headers.ts`: any other header is refused here first) of requests
+ *   to that secret's hosts only (`networkHooks`). Gondolin passes only HTTP and TLS, through its
  *   own stack, and blocks private ranges; DNS is synthetic. No SSH, no raw TCP.
  * - **Proposals**: requests to `PROPOSALS_HOST` never leave the host: `proposalsHook` answers them with
  *   the proposals repository's `serve`. The guest's `/etc/gitconfig` (`gitConfig`) rewrites the
@@ -51,6 +52,7 @@ import {
 import { type Guest, type GuestCommand, type GuestExit, type GuestImage, type GuestLauncher, type GuestProposals, type GuestRun, type GuestSpec, PROPOSALS_HOST, PROPOSALS_URL } from "./guest.ts";
 import { BUILD_PREFIX } from "./image.ts";
 import { kvmWarning, qemuProblem } from "./qemu.ts";
+import { secretHeadersHook } from "./secret-headers.ts";
 
 /** Where the launcher writes each command's status (`cwd`, `program`, or its PID): a tmpfs in the guest. */
 const STATUS_DIR = "/run/pikit";
@@ -142,6 +144,28 @@ export function proposalsHook(proposals: GuestProposals): (request: Request) => 
     if (remote === undefined) return new Response("there is no proposals repository here yet: the deployer makes it when it starts (`pikit up`)\n", { status: 503 });
     return await remote.serve(request);
   };
+}
+
+/**
+ * Gondolin's network for a VM of `spec`: its `allowedHosts`, its secrets as placeholders, and its
+ * `onRequest`: first `secretHeadersHook` (a placeholder in a header not named for its secret: `403`),
+ * then, with `proposals`, `proposalsHook`. Gondolin runs it before its own policy and substitution.
+ */
+export function networkHooks(spec: Pick<GuestSpec, "allowedHosts" | "secrets" | "proposals">): ReturnType<typeof createHttpHooks> {
+  // The placeholders are Gondolin's, known once it made them: the guard is set right after, before any request.
+  let guard: ((request: Request) => Response | undefined) | undefined;
+  const proposals = spec.proposals === undefined ? undefined : proposalsHook(spec.proposals);
+  const hooks = createHttpHooks({
+    allowedHosts: [...spec.allowedHosts],
+    secrets: Object.fromEntries(spec.secrets.map((secret) => [secret.name, { hosts: [...secret.hosts], value: secret.value }])),
+    ...((spec.secrets.length > 0 || proposals !== undefined) && {
+      onRequest: async (request: Request) => guard?.(request) ?? (await proposals?.(request)),
+    }),
+  });
+  if (spec.secrets.length > 0) {
+    guard = secretHeadersHook(spec.secrets.map((secret) => ({ name: secret.name, placeholder: hooks.env[secret.name] as string, headers: secret.headers })));
+  }
+  return hooks;
 }
 
 /** The image checkpoints made or being made, by file: one build per image and packages in this process. */
@@ -336,11 +360,7 @@ export const gondolinLauncher: GuestLauncher = {
   warning: () => kvmWarning(),
 
   async boot(spec: GuestSpec): Promise<Guest> {
-    const { httpHooks, env, secretManager } = createHttpHooks({
-      allowedHosts: [...spec.allowedHosts],
-      secrets: Object.fromEntries(spec.secrets.map((secret) => [secret.name, { hosts: [...secret.hosts], value: secret.value }])),
-      ...(spec.proposals !== undefined && { onRequest: proposalsHook(spec.proposals) }),
-    });
+    const { httpHooks, env, secretManager } = networkHooks(spec);
     const options: VMOptions = {
       httpHooks,
       env,

@@ -9,8 +9,11 @@ import type { BuildConfig } from "@earendil-works/gondolin";
 /** A Gondolin image (its asset directory: kernel, initramfs, rootfs and `manifest.json`) and its build id. */
 export type GuestImage = { path: string; buildId: string | undefined };
 
-/** A secret the guest may use: `$name` holds a placeholder, which the host replaces in requests to `hosts` only. */
-export type GuestSecret = { name: string; hosts: readonly string[]; value: string };
+/**
+ * A secret the guest may use: `$name` holds a placeholder, which the host replaces in requests to `hosts`
+ * only, in the `headers` named (lowercase) only: one in any other header is refused (`secret-headers.ts`).
+ */
+export type GuestSecret = { name: string; hosts: readonly string[]; headers: readonly string[]; value: string };
 
 /**
  * Where the guest reaches the proposals repository: a host that exists only in the guest's network, its
