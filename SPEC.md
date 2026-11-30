@@ -373,7 +373,10 @@ written here. Status (built or not) is not tracked here, as for the kernel.
   never holds the GitHub credential**, a rule every durable `execution` provider keeps: its `git` asks
   `proposals.remote()` for where proposals go and its `authorization()` from trusted code, sends it
   only to that remote, and the credential appears nowhere the agent can read (variables, command output, the workspace's files, `.git/config`
-  included); `createWorkspaceGitConformance` checks it. There are no processes or native
+  included); `createWorkspaceGitConformance` checks it. On a server, `execution-gondolin` keeps it
+  with placeholders: the guest's `$NAME` is a placeholder the host replaces only in the request
+  headers named for the secret (`authorization` by default) and only toward its hosts; one in any
+  other header is refused by the host before anything is sent. There are no processes or native
   binaries; a real Linux is another `execution` provider (`features/sandboxed-execution.md`), not a
   flag of this one. *Why:* the agent keeps the tools it has on a server, at no cost beyond the
   object's own, within C4's budgets.

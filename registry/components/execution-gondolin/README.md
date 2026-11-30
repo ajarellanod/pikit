@@ -503,14 +503,44 @@ directory, relative to the server's working directory (as `root`) or absolute:
   secrets. Gondolin is the guest's whole network: no raw TCP, no UDP but DNS (answered by the host,
   synthetic), no SSH, private ranges blocked; a host not allowed is answered `403` by the host itself. TLS is intercepted by the
   host (its CA is trusted in the guest) so it can apply the policy.
-- **Secrets the guest never holds.** For each `{ name, hosts }` in its machine's `secrets`, the
-  guest's `$NAME` is a placeholder. The host replaces it with the real value in the headers (also
-  `Authorization: Basic`) of requests to `hosts`, and refuses a request that sends it elsewhere. Request bodies, URLs and
-  responses are not rewritten. The value is read through the `secrets` capability when a VM boots and
+- **Secrets the guest never holds.** For each `{ name, hosts, headers? }` in its machine's `secrets`,
+  the guest's `$NAME` is a placeholder. The host replaces it with the real value only in the request
+  headers named in `headers` (lowercase; default `["authorization"]`, Basic credentials in it
+  included: `Authorization: Basic base64(user:$NAME)`), and only in requests to `hosts`. The value
+  is read through the `secrets` capability when a VM boots and
   again at each command: a rotated value is used from the next command on, and requests that still
   carry the old one are refused. A secret not set when the VM boots is left out of that VM until its
   next boot (a warning names it); one unset later is removed from the running VM. No value is logged:
   messages name secrets, never their values.
+- **Where the value may go, request by request** (`secret-headers.ts`, first in the VM's `onRequest`,
+  which Gondolin runs before its own policy and substitution):
+  - `$NAME` in one of its `headers`, to one of its `hosts`: replaced, sent.
+  - `$NAME` in any other header (`User-Agent`, `Referer`, `X-Anything`, `Proxy-Authorization`), to
+    any host, its own included: refused by the host, `403`, nothing sent. The text names the secret
+    and its headers (`the secret GH_TOKEN goes only in the header authorization, and this request has
+    it in user-agent`), never a value. Gondolin 0.13 itself replaces a placeholder in every header,
+    so without this a guest could send `User-Agent: $GH_TOKEN` to `api.github.com` and read the
+    value back wherever the API stores or echoes that header (an audit log, an error).
+  - `$NAME` in one of its `headers`, to a host it does not name: refused by Gondolin (`403`, `secret
+    GH_TOKEN not allowed for host`), nothing sent. So is a request carrying the real value (a
+    redirect's next hop) to such a host; a redirect to another origin drops `Authorization`.
+  - Encodings: Gondolin decodes only the Basic credentials of `Authorization` and
+    `Proxy-Authorization`, so those are checked decoded too (`Proxy-Authorization: Basic
+    base64(u:$NAME)` is refused unless `proxy-authorization` is in `headers`). A placeholder
+    base64-encoded (or otherwise encoded) in another header is never replaced: it leaves as the guest
+    wrote it, and holds no value.
+  - URL (query) and body: never rewritten. The placeholder leaves as written, never the value.
+  - A placeholder is found as Gondolin replaces it: not followed by a letter, digit, `_` or `-`, so
+    `$GH`'s is told apart from `$GH_TOKEN`'s, which starts with it.
+- **What it does not cover: the API itself.** The guarantee is about where the host puts the value:
+  only the headers named, to the hosts named. An API that sends back what it received in one of those
+  headers (a debug endpoint echoing `Authorization`, an error quoting it) hands the value to the
+  guest, and responses are not rewritten. They could be: Gondolin's `onResponse` hook sees each
+  response, but with one set Gondolin buffers every response of the VM instead of streaming it
+  (`canStream = … && !onResponse`, `qemu/http.js`), up to `maxHttpResponseBodyBytes` (64 MiB), and
+  answers `502` above it: a large download (a package, an image, a dataset) would fail, for every
+  host. Name only hosts whose APIs do not echo credentials, and give a secret only the headers its
+  API reads.
 - **Only its machine's secrets.** The values of every configured secret (the base's and every
   profile's) are read through `secrets`, but a VM boots with its machine's alone, and a rotation only
   updates or removes the ones it booted with: a VM never gains a secret, so an agent never holds
@@ -543,6 +573,7 @@ the rewrite at its next boot.
   queueSeconds: 60,          // default: how long a command waits when maxVms are all busy
   allowedHosts: [],          // default: no network. ["api.github.com", "*.npmjs.org"]
   secrets: [],               // [{ name: "GITHUB_TOKEN", hosts: ["api.github.com"] }]; values in `secrets` (.env)
+                             //   headers: ["authorization"] by default; ["x-api-key"] for an API that reads that one
   memory: "1G",              // default: each VM's memory (QEMU syntax: "512M", "2G")
   cpus: 2,                   // default: each VM's CPUs
   packages: [],              // Alpine packages added to the image, once (git comes with `proposals`)
@@ -568,7 +599,13 @@ developer has `gh` and a GitHub token, the analyst Python and Google's APIs, and
       secrets: [{ name: "GH_TOKEN", hosts: ["api.github.com", "github.com"] }],
       allowedHosts: ["objects.githubusercontent.com"],
     },
-    analyst: { packages: ["py3-pandas"], allowedHosts: ["*.googleapis.com"], memory: "2G" },
+    analyst: {
+      packages: ["py3-pandas"],
+      allowedHosts: ["*.googleapis.com"],
+      // Its key goes in X-Goog-Api-Key alone: in any other header (Authorization too), the host refuses the request.
+      secrets: [{ name: "MAPS_KEY", hosts: ["maps.googleapis.com"], headers: ["x-goog-api-key"] }],
+      memory: "2G",
+    },
     librarian: { workspace: "agent" }, // one workspace for every chat: the context of everything
   },
 }
@@ -623,6 +660,13 @@ run no command. A container's QEMU is checked only when the app starts in it (st
   none is, the wait is bounded and the error says what to change.
 - **Secret hosts are reachable** without repeating them in `allowedHosts`: a secret whose host is
   blocked would be useless.
+- **A secret's headers, checked before Gondolin; responses left alone** (2026-11-30): Gondolin puts a
+  value in whatever header holds its placeholder, so the host refuses, first, a placeholder in any
+  header not named for it (`Authorization` by default, the header almost every API reads; another
+  named per secret). Refused, not left unreplaced: a request the guest meant to authenticate fails
+  with a message saying why, rather than reaching the API with a placeholder. Rewriting responses
+  would make Gondolin buffer every response ("Network and secrets"), so an API that echoes the
+  credential it received is the operator's to avoid.
 - **One image per build and packages**: two machines with different packages each keep their own
   checkpoint; only an image no machine boots any more (a newer Gondolin image, one you replaced)
   makes its checkpoints stale.
@@ -646,6 +690,9 @@ run no command. A container's QEMU is checked only when the app starts in it (st
   way). The guest has no host path to aim at but those it guesses.
 - **The guest is root in its VM**, and Gondolin's network allows only HTTP(S): SSH, raw TCP and UDP do
   not work.
+- **An API that echoes a credential** (in one of the secret's `headers`) back in its response gives the
+  guest the value: responses are not rewritten, since that would buffer every download ("Network and
+  secrets").
 - **The image with `packages` is made over the network**: its first boot needs
   `dl-cdn.alpinelinux.org` (that VM reaches nothing else). A machine without it boots no VM while
   `packages` (or `proposals`) asks for one: set `packages: []` and leave `proposals` out, or put the
@@ -703,6 +750,17 @@ run no command. A container's QEMU is checked only when the app starts in it (st
   its message, every profile's VMs counted together; a failed boot not kept; a cancelled boot;
 - network and secrets wiring: none by default, `allowedHosts` plus the secrets' hosts, values read at
   boot and at each command, an unset secret left out with a warning, no value in any log;
+- a secret's headers, over Gondolin's real `createHttpHooks` (`networkHooks`), asserting what would
+  leave the host: its placeholder replaced in `Authorization` (Bearer and Basic) by default and in
+  `X-Api-Key` when named; in `User-Agent`, `Referer`, `X-Anything`, `Proxy-Authorization` (Basic),
+  `Authorization` for a secret named only in `x-api-key` (plain and Basic), or beside its allowed
+  header, the host's `403` naming the secret, no value and nothing sent, to its own host and to
+  another; in its header to another host, Gondolin's refusal; base64 in another header, the query and
+  the body leaving with the placeholder, never the value; `$GH` told apart from `$GH_TOKEN`; the
+  default `["authorization"]` in each VM's spec, and empty, uppercase or non-token header names
+  refused, the base's and a profile's. Mutation-checked: without the guard (or not wired), without
+  the allowlist, the Basic decoding, the boundary after a placeholder, the default, or the names'
+  pattern or `minItems`, a case fails;
 - machines per agent: the profile chosen by agent, field by field (its `allowedHosts` replacing the
   base's); an agent with none, a misspelled one, `constructor` and `default` on the base (no secret, no
   host); a profile's secret only in its agent's VMs, also after a rotation, and the unset warning only
@@ -745,7 +803,7 @@ run no command. A container's QEMU is checked only when the app starts in it (st
 `gondolin.test.ts` runs over real VMs where QEMU is installed (skipped, saying so, elsewhere): the
 whole `execution` conformance suite with a real shell (pi-durable's cases too: argv, streams,
 timeouts, symbolic links), a chat's shell seeing none of another's files nor the host's, the
-network closed (403), a secret's placeholder in the guest, a timeout killing what the command started,
+network closed (403), a secret's placeholder in the guest (in `User-Agent`, the host's 403), a timeout killing what the command started,
 and an idle VM closed while its files stay for the next one, and for a reset of the chat; a read-only
 mount read by the guest and the file tools and changed by neither (also through a guest's link from
 `/workspace`), and one over `/etc/apk` hiding the image's files there. And, where

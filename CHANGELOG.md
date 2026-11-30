@@ -38,6 +38,17 @@ line names its area.
 
 ### Components
 
+- execution-gondolin (security): a secret's value goes only in the request headers named for it. A secret
+  is `{ name, hosts, headers? }`; `headers` (lowercase header names, at least one) defaults to
+  `["authorization"]` (Basic credentials in it included). Gondolin replaced a placeholder in every
+  header, so a guest could send `User-Agent: $GITHUB_TOKEN` to `api.github.com` and read the value back
+  wherever the API stores or echoes that header. Now the host answers a request with a secret's
+  placeholder in any other header itself, `403` naming the secret and its headers (never a value),
+  and sends nothing, whatever its host (`secret-headers.ts`, before Gondolin substitutes). Breaking
+  for a secret an API reads from another header (`X-Api-Key`): name it,
+  `headers: ["x-api-key"]`. Responses are still not rewritten: an API that echoes a credential it
+  received gives it to the guest (README, "Network and secrets", says why: Gondolin would buffer
+  every download).
 - runtime-pi: long conversations stay bounded (README, "Long conversations"). Every agent's model request
   carries its newest images within `requestImages` (config; default 8 MiB of base64 down to 4 MiB, 100 images
   down to 80, each target below its trigger): past a trigger the oldest are left out, in steps so the prompt
