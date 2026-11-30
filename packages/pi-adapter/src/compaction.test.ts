@@ -108,8 +108,8 @@ test("with maxContextTokens, a conversation on a 1M-token model compacts once it
   // ~50k: the request waits for a compaction, then goes with the summary in place of the older messages.
   expect(await exchange("r3")).toBe(1);
   const after = requests.filter((request) => !isSummaryRequest(request)).at(-1);
-  const texts = (after?.messages ?? []).flatMap((message) => (message.role === "user" && typeof message.content !== "string" ? message.content : message.role === "user" ? [{ type: "text", text: message.content }] : []));
-  expect(texts.some((part) => part.type === "text" && part.text.includes("compacted into the following summary"))).toBe(true);
+  expect(JSON.stringify(after?.messages)).toContain("compacted into the following summary");
+  expect(JSON.stringify(after?.messages)).not.toContain(`r1 ${BIG}`);
 }, 30_000);
 
 test("without maxContextTokens, the same conversation does not compact: the 1M-token window is far", async () => {

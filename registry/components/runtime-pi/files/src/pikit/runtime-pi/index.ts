@@ -62,6 +62,10 @@
  * changes when Pi changes, and this file does not. What is here is the wiring, which is yours to
  * edit: which capabilities the runtime reads, and what it refuses to start without.
  *
+ * Long conversations (README): each model request carries its newest images within `requestImages`, the
+ * older ones a text naming the file (every agent's, the runtime's own extension, after the agent's); with
+ * `compaction.maxContextTokens`, a conversation compacts as if its model's window were at most that.
+ *
  * Delivery: `dispatch` resolves once the message is durable in pi-durable (the point where a channel
  * may acknowledge it); the answer arrives as `agent.settled`, also for a run resumed after a crash, and
  * in `answers`, where a channel that was stopped finds it. Messages that arrive while a run goes are
@@ -134,6 +138,37 @@ const Config = Type.Object({
     default: 1_000,
     description: "Milliseconds between two agent.partial events of a conversation, at most one per period. 0: at each commit of the partial answer.",
   }),
+  /**
+   * How many images each model request carries, and how many bytes of them (README, "Long conversations"): past a
+   * trigger the oldest are left out of the request down to the target, each replaced by a text naming the file to
+   * read again; the stored transcript keeps them. Every agent's requests, after its extensions' hooks. Each target
+   * below its trigger (start refuses otherwise): the cut moves in steps, so the provider's prompt cache holds.
+   */
+  requestImages: Type.Object(
+    {
+      triggerBytes: Type.Integer({ minimum: 1, default: 8 * 1024 * 1024, description: "Base64 bytes of images past which the oldest are left out of a model request." }),
+      targetBytes: Type.Integer({ minimum: 1, default: 4 * 1024 * 1024, description: "Base64 bytes of images a request keeps once past triggerBytes. Below triggerBytes." }),
+      triggerCount: Type.Integer({ minimum: 1, default: 100, description: "Images past which the oldest are left out of a model request." }),
+      targetCount: Type.Integer({ minimum: 1, default: 80, description: "Images a request keeps once past triggerCount. Below triggerCount." }),
+    },
+    { default: {}, description: "The images each model request carries: the newest, within these bounds; the older ones a text naming the file." },
+  ),
+  /**
+   * When a conversation compacts. `maxContextTokens`: as if its model's window were at most that many tokens (a
+   * model of a larger window, a provider-failover chain whose first model has one, compacts by it). Unset: each
+   * model by its own window (a 1M-token one at ~950k).
+   */
+  compaction: Type.Object(
+    {
+      maxContextTokens: Type.Optional(
+        Type.Integer({
+          minimum: 1,
+          description: "Compact as if every model's context window were at most this many tokens. Above 36,384 (pi-durable's reserve plus what it keeps verbatim). Unset: each model's own window.",
+        }),
+      ),
+    },
+    { default: {}, description: "When conversations compact." },
+  ),
 });
 
 /**
@@ -534,6 +569,8 @@ export function createRuntimePi(options: RuntimePiOptions = {}) {
             db,
             keepSettledDays: config.keepSettledDays,
             partialEveryMs: config.partialEveryMs,
+            requestImages: config.requestImages,
+            ...(config.compaction.maxContextTokens !== undefined && { maxContextTokens: config.compaction.maxContextTokens }),
             agent: definition,
             tool: (name) => tools.get(name),
             extension: (name) => extensions.get(name),
