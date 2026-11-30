@@ -6,7 +6,7 @@
  * It runs pi-durable's `ExecutionEnv` conformance with a real shell on one VM (each case in a
  * directory of its own under `/workspace`), then what only a real VM shows: a conversation's shell
  * sees its own files and none of the host's, the network is closed but for allowed hosts, a secret
- * is a placeholder in the guest, a timeout kills what the command started, a VM closed when idle
+ * is a placeholder in the guest and goes in no header but its own, a timeout kills what the command started, a VM closed when idle
  * leaves its files for the next one, and a read-only mount is read and never changed.
  */
 
@@ -128,11 +128,14 @@ if (problem !== undefined) {
 
     const seen = await sh(env, 'printf "%s" "$IT_TOKEN"');
     const blocked = await sh(env, "curl -sS -m 20 -o /dev/null -w '%{http_code}' https://example.com/");
+    // Its placeholder outside its headers (Authorization by default), to its own host: the host answers, nothing goes out.
+    const elsewhere = await sh(env, 'curl -sS -m 20 -H "User-Agent: $IT_TOKEN" http://api.example.invalid/');
 
     expect(seen.output).not.toBe("");
     expect(seen.output).not.toContain(value);
     // Gondolin answers a host that is not allowed itself, without going out.
     expect(blocked.output).toBe("403");
+    expect(elsewhere.output).toBe("execution-gondolin: the secret IT_TOKEN goes only in the header authorization, and this request has it in user-agent: refused, nothing was sent\n");
     expect(running.logs.join("\n")).not.toContain(value);
   }, BOOT_MS);
 
