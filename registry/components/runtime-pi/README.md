@@ -258,6 +258,13 @@ For a provider that takes 30 images a request at most:
 - **After the agent's extensions**: it is the runtime's own extension, `pikit.request-images`, which every
   conversation selects after its agent's (pi-durable runs `beforeRequest` hooks in that order), so images an
   extension adds are bounded too.
+- **Broken images, never sent**: first, an image that is not a whole PNG, JPEG, GIF or WebP file (a `read` the
+  model called beside the `bash` still writing that file: Pi runs a turn's calls at the same time) becomes a text
+  in its place, naming the file to read again once it is written. Anthropic refused every later request of a
+  conversation that held one (400 "Could not process image"); since the transcript is unchanged and every request
+  leaves it out, a conversation already blocked works again at its next message. Logged (warn: `dropped`,
+  `paths`). A test of yours whose images reach a model request needs whole files: `WHOLE_IMAGES` of
+  `@pikit/pi-adapter/testing`.
 
 **Compacting before the window is full** (`compaction.maxContextTokens`, unset by default). pi-durable compacts a
 conversation by its model's window: with a 1M-token model (`anthropic/claude-opus-5-5`), at ~950k tokens, and every

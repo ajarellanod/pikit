@@ -33,6 +33,7 @@ import { join } from "node:path";
 import { type App, type AppEvents, BACKGROUND_CONTEXT, type ComponentDefinition, type Context, defineApp, defineComponent, silentLogger, withAbortSignal } from "@pikit/core";
 import { type ActorMailbox, defineAgent } from "@pikit/contracts";
 import { fauxAssistantMessage, fauxProvider, type FauxResponseFactory, fauxToolCall } from "@pikit/pi-adapter/providers/faux";
+import { WHOLE_IMAGES } from "@pikit/pi-adapter/testing";
 import conversationsKv from "../conversations-kv/files/src/pikit/conversations-kv/index.ts";
 import executionLocal from "../execution-local/files/src/pikit/execution-local/index.ts";
 import mailboxLocal from "../mailbox-local/files/src/pikit/mailbox-local/index.ts";
@@ -262,7 +263,8 @@ test("a command typed in the chat (one `commands` allows) runs in its thread's c
 
 test("an image reaches the model's request; a PDF is written to the conversation's workspace and named", async () => {
   const s = await setup();
-  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  // A whole file: the runtime leaves out of a model request an image that is not one (pi-adapter's images.ts).
+  const png = new Uint8Array(Buffer.from(WHOLE_IMAGES["image/png"], "base64"));
   s.google.addMedia(`${THREADED}/attachments/photo`, png, "image/png");
   s.google.addMedia(`${THREADED}/attachments/report`, new Uint8Array([37, 80, 68, 70]), "application/pdf");
   const attachment = (contentName: string, contentType: string, resource: string): ChatAttachment => ({ contentName, contentType, attachmentDataRef: { resourceName: `${THREADED}/attachments/${resource}` }, source: "UPLOADED_CONTENT" });

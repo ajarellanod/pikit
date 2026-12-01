@@ -9,7 +9,7 @@ gives components Pi's tools, models, MCP client and execution environments by su
 
 | Export | File | What | Targets |
 |---|---|---|---|
-| `.` | `index.ts` | `createDurableRuntime` (`runtime.ts`); `createObserver`, `agent.observe` on pi-durable (`observe.ts`); `openDurableStorage` (`sql.ts`); `modelsFrom`, `modelRefOf` (`models.ts`); `createModelComplete`, `model.complete` over those models (`complete.ts`); `boundImages`, `DEFAULT_IMAGE_BUDGET`, `omittedImageText` (`images.ts`) and `compactionWithin` (`compaction.ts`): "Images in a request", "Compacting before the window is full"; `nextWakeAt`, `nextWakeAtOf`, `driveSlice` (`wakeups.ts`); `harnessEnv`; `loginInteraction`; the capability types (`types.ts`) and Pi's types | every |
+| `.` | `index.ts` | `createDurableRuntime` (`runtime.ts`); `createObserver`, `agent.observe` on pi-durable (`observe.ts`); `openDurableStorage` (`sql.ts`); `modelsFrom`, `modelRefOf` (`models.ts`); `createModelComplete`, `model.complete` over those models (`complete.ts`); `boundImages`, `DEFAULT_IMAGE_BUDGET`, `omittedImageText`, `dropBrokenImages`, `isBrokenImage`, `brokenImageText` (`images.ts`) and `compactionWithin` (`compaction.ts`): "Images in a request", "Compacting before the window is full"; `nextWakeAt`, `nextWakeAtOf`, `driveSlice` (`wakeups.ts`); `harnessEnv`; `loginInteraction`; the capability types (`types.ts`) and Pi's types | every |
 | `./tools` | `tools/index.ts` | `defineTool` (what a `tool-*` component writes its tool with: tool-fetch and tool-websearch-brave are the references), pi-durable's `read`/`write`/`edit`/`bash` factories (each `tool-*` component sets their replay) (`tools/README.md`) | every |
 | `./mcp` | `mcp.ts` | pi-mcp's client, `mcpHttpTransport`, `mcpToolName`, `mcpTool` (provided at setup, described at start) | every |
 | `./execution` | `execution.ts` | pi-durable's `ExecutionEnv` types and helpers (`LineScanner` and the decoders an environment scans with); `harnessEnv`, `atCwd` | every |
@@ -21,7 +21,7 @@ gives components Pi's tools, models, MCP client and execution environments by su
 | `./credentials` | `credentials.ts` | pi-ai's credential types; `loginInteraction(terminal)`, an `AuthInteraction` that answers every prompt type, `select` included | every |
 | `./oauth-flows` | `oauth-flows.ts` | `bundleOAuthFlows()`: pi-ai's OAuth flows (login, refresh, `toAuth`) registered statically, so a bundle (a Worker's) carries them; pi-ai otherwise loads them with an import no bundler follows (credentials-do calls it) | every |
 | `./wakeups` | `wakeups.ts` | the same as the root's wake-up functions | every |
-| `./testing` | `testing/index.ts` | `./testing/neutral`, plus `createPiRuntimeFixture` (a SQLite file), `sqliteStorage`, `openSqliteDatabase`, `testComponents` with a `storage.sql` in memory | server |
+| `./testing` | `testing/index.ts` | `./testing/neutral`, plus `createPiRuntimeFixture` (a SQLite file), `sqliteStorage`, `openSqliteDatabase`, `testComponents` with a `storage.sql` in memory, `WHOLE_IMAGES` (whole image files for tests whose images reach a model request) | server |
 | `./testing/neutral` | `testing/neutral.ts` | the scripted model and agent (`scriptedProvider`, `scriptedAgent`, `holdTool`, `recordingBash`), `createRuntimeFixture`, `interruptRun`, `testComponents`, `fakeConversations`, the `workspace` and `model.credentials` conformance suites | every |
 | `./testing/harness` | `testing/harness.ts` | a pi-durable `Harness` smoke over `storage.sql`, in phases, and pi-durable's storage conformance | every |
 | `./execution/testing` | `testing/execution.ts` | `createDurableExecutionConformance` (pi-durable's `createEnvConformance`, then the cases it lacks); `createWorkspaceGitConformance` (the steward's git steps through the shell, real git's meaning; a credential the agent never reads); `callTool`; `runToolCalls` (a Harness with the faux model) | every |
@@ -235,6 +235,18 @@ call id and other text kept), a text naming the `path` argument of the call that
 model answered after it (seen) or not. Only that request changes: the stored transcript keeps every image, and
 the next request computes the same cut from it. Each request that left images out is logged (info, `omitted`,
 `omittedBytes`). Images in a nested call's result (`executeTool`) are not the model's and are not touched.
+
+**Broken images.** Before the cut, `dropBrokenImages` leaves out every image that is not a whole file of its type
+(`isBrokenImage`: PNG, JPEG, GIF, WebP; its base64 decodes, it starts with the type's signature and ends as one,
+PNG's `IEND`, JPEG's end-of-image marker, GIF's trailer, WebP's RIFF size; only its first and last bytes are
+decoded; another type is never judged). Pi runs a turn's tool calls at the same time, so a `read` called with the
+`bash` that writes its file can take it half written, and pi's `read` passes a small image on undecoded. Anthropic
+then refuses the request (400 "Could not process image"), and every later one, as the history carries the image to
+each: in production a designer's thread refused every message after a PNG read while ImageMagick wrote it. The
+image becomes, in place, a text saying it was not a complete file when read, naming the call's `path`, to read
+again once the command writing it has finished (`brokenImageText`). As with the cut, only the request changes: the
+transcript keeps the image, and every request leaves it out the same way, so a conversation that has one works
+again with no reset. Each request that left one out is logged (warn, `dropped`, `paths`).
 
 ## Compacting before the window is full (`compaction.ts`)
 

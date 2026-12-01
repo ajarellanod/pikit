@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AppEvents, defineApp, defineComponent, silentLogger } from "@pikit/core";
 import { type AgentRuntime, type AgentTool, type ConversationRef, defineAgent } from "@pikit/contracts";
-import { isSummaryRequest, type ModelRequest, scriptedProvider, sqliteStorage } from "@pikit/pi-adapter/testing";
+import { isSummaryRequest, type ModelRequest, scriptedProvider, sqliteStorage, WHOLE_IMAGES } from "@pikit/pi-adapter/testing";
 import { defineTool } from "@pikit/pi-adapter/tools";
 import Type from "typebox";
 import { createRuntimePi } from "./index.ts";
@@ -35,7 +35,7 @@ const frames = defineTool({
   description: "Returns rendered frames",
   parameters: Type.Object({ path: Type.String(), count: Type.Number() }),
   execute: async (args: { path: string; count: number }) => ({
-    output: [{ type: "text" as const, text: `${args.count} frames` }, ...Array.from({ length: args.count }, () => ({ type: "image" as const, data: "iVBORw0KGgo=", mimeType: "image/png" }))],
+    output: [{ type: "text" as const, text: `${args.count} frames` }, ...Array.from({ length: args.count }, () => ({ type: "image" as const, data: WHOLE_IMAGES["image/png"], mimeType: "image/png" }))],
   }),
 }) as unknown as AgentTool;
 

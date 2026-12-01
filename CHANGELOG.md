@@ -49,6 +49,11 @@ line names its area.
   `headers: ["x-api-key"]`. Responses are still not rewritten: an API that echoes a credential it
   received gives it to the guest (README, "Network and secrets", says why: Gondolin would buffer
   every download).
+- runtime-pi: an image that is not a whole file (a `read` that ran beside the `bash` still writing it) no longer
+  blocks its conversation: Anthropic refused every later request with 400 "Could not process image". Each request
+  leaves it out, a text in its place naming the file to read again; the transcript keeps it, so a conversation
+  already blocked works again at its next message. Upgrade runtime-pi's tests and the vendored kit together: a
+  test image that reaches a model request must be a whole file (`WHOLE_IMAGES` of `@pikit/pi-adapter/testing`).
 - runtime-pi: long conversations stay bounded (README, "Long conversations"). Every agent's model request
   carries its newest images within `requestImages` (config; default 8 MiB of base64 down to 4 MiB, 100 images
   down to 80, each target below its trigger): past a trigger the oldest are left out, in steps so the prompt
@@ -406,6 +411,9 @@ line names its area.
   `compaction.modelOverrides` that compact them as if their window were that, read live from the models. A
   conversation's `pi.agent` now lists `pikit.request-images` last (rewritten once, at its next admission). The
   scripted test model takes a `contextWindow` and answers a compaction's request short (`isSummaryRequest`).
+- Broken images left out of every model request (`images.ts`, `dropBrokenImages`, `isBrokenImage`,
+  `brokenImageText`), before the cut: one that is not a whole PNG, JPEG, GIF or WebP is a text in its place.
+  `@pikit/pi-adapter/testing` exports `WHOLE_IMAGES`.
 
 - On Pi 1.6.0 (`chord`, `pi-ai`, `pi-durable` and `pi-mcp` 1.6.0, exact pins), from 1.5.0. A
   conversation database a 1.6.0 Harness wrote is not meant to be opened by an older one

@@ -13,7 +13,7 @@ export type { DurableMessage, DurableUsage } from "./result.ts";
 export { toChord } from "./context.ts";
 export { modelRefOf, modelsFrom, parseModelName } from "./models.ts";
 export { createModelComplete } from "./complete.ts";
-export { boundImages, DEFAULT_IMAGE_BUDGET, imageBudgetProblem, omittedImageText, REQUEST_IMAGES_EXTENSION } from "./images.ts";
+export { boundImages, brokenImageText, DEFAULT_IMAGE_BUDGET, dropBrokenImages, imageBudgetProblem, isBrokenImage, omittedImageText, REQUEST_IMAGES_EXTENSION } from "./images.ts";
 export type { BoundedImages, ImageBudget } from "./images.ts";
 export { compactionWithin, maxContextTokensProblem } from "./compaction.ts";
 export type { ModelsOptions } from "./models.ts";

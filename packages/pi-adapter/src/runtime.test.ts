@@ -11,6 +11,7 @@ import { CONVERSATION, defineAgent } from "@pikit/contracts";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { createDurableRuntime } from "./runtime.ts";
 import { databaseFile, holdTool, type ModelRequest, openWorker, releasableHold, scriptedAgent, scriptedProvider, type Worker } from "./test-support.ts";
+import { WHOLE_IMAGES } from "./testing/images.ts";
 import { openSqliteDatabase } from "./testing/sqlite.ts";
 
 const cleanup: (() => Promise<void> | void)[] = [];
@@ -61,8 +62,8 @@ describe("answers", () => {
     const w = await worker({ providers: [scriptedProvider({ onRequest: (request) => void requests.push(structuredClone(request)) })] });
     const conversation = await w.conversation();
     const images = [
-      { mimeType: "image/png", data: "iVBORw0KGgo=" },
-      { mimeType: "image/jpeg", data: "/9j/4AAQ" },
+      { mimeType: "image/png", data: WHOLE_IMAGES["image/png"] },
+      { mimeType: "image/jpeg", data: WHOLE_IMAGES["image/jpeg"] },
     ];
 
     await w.runtime.dispatch({ requestId: "r1", conversation, prompt: "what is in these?", images }, w.ctx);
@@ -71,8 +72,8 @@ describe("answers", () => {
     const user = requests[0]?.messages.find((message) => message.role === "user");
     expect(user?.content).toEqual([
       { type: "text", text: "what is in these?" },
-      { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
-      { type: "image", mimeType: "image/jpeg", data: "/9j/4AAQ" },
+      { type: "image", mimeType: "image/png", data: WHOLE_IMAGES["image/png"] },
+      { type: "image", mimeType: "image/jpeg", data: WHOLE_IMAGES["image/jpeg"] },
     ]);
     expect(result.text).toBe("answer: what is in these?");
     expect(result.messages[0]).toMatchObject({ role: "user", content: user?.content });

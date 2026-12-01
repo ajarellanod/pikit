@@ -6,5 +6,6 @@
 export * from "./neutral.ts";
 export { createPiRuntimeFixture, sqliteStorage, testComponents } from "./fixture.ts";
 export type { ServerTestComponents } from "./fixture.ts";
+export { WHOLE_IMAGES } from "./images.ts";
 export { openSqliteDatabase } from "./sqlite.ts";
 export type { SqliteDatabase } from "./sqlite.ts";
