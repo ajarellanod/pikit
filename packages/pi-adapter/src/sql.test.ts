@@ -57,6 +57,17 @@ registerStorageConformance({ describe, expect, it }, "pi-durable storage over st
   }
 });
 
+test("the Durable Object guard allows short migration patterns but not long or dynamic ones", async () => {
+  const sqlite = openSqliteDatabase(":memory:", { durableObjectLimits: true });
+  try {
+    expect(await sqlite.database.query("SELECT 'abc' GLOB 'a*' AS matched")).toEqual([{ matched: 1 }]);
+    await expect(sqlite.database.query(`SELECT 'abc' GLOB '${"x".repeat(51)}'`)).rejects.toThrow(/short literal/);
+    await expect(sqlite.database.query("SELECT 'abc' LIKE ?", ["a%"])).rejects.toThrow(/short literal/);
+  } finally {
+    await sqlite.close();
+  }
+});
+
 // The same suite with every statement held to what a Durable Object's SQL accepts.
 registerStorageConformance({ describe, expect, it }, "pi-durable storage within Durable Object limits", async (use) => {
   const sqlite = openSqliteDatabase(databasePath(), { durableObjectLimits: true });

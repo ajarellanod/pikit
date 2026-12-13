@@ -487,9 +487,10 @@ test("with onIdleUntil, no timer runs a retry's sleep: whenIdle, from the host's
   let calls = 0;
   const overloaded = () => (calls++ === 0 ? Promise.resolve("overloaded") : undefined);
   const told: number[] = [];
+  let clock = Date.now();
   const w = await db.worker({
     providers: [scriptedProvider({ fail: overloaded })],
-    runtime: { settings: { retry: { baseDelayMs: 20, maxAgentDelayMs: 20 } }, onIdleUntil: async (at) => void told.push(at) },
+    runtime: { now: () => clock, settings: { retry: { baseDelayMs: 20, maxAgentDelayMs: 20 } }, onIdleUntil: async (at) => void told.push(at) },
   });
   const conversation = await w.conversation();
   await w.dispatch("r1", "hello", conversation);
@@ -497,8 +498,9 @@ test("with onIdleUntil, no timer runs a retry's sleep: whenIdle, from the host's
   expect(await w.runtime.whenIdle(w.ctx)).toBe(true);
   expect(told).toHaveLength(1);
 
-  // Past the retry's time, nothing ran it: pi-durable keeps no timer for a host that wakes itself.
-  await Bun.sleep(200);
+  // Let the retry become due only after its sleep is committed, even on slow storage.
+  clock = told[0]! + 1;
+  await Bun.sleep(200); // A stray timer would have run the retry by now.
   expect(calls).toBe(1);
   expect(w.runtime.holds(conversation)).toBe(true);
   // The host's wakeup: the retry runs, and the run answers. Its start is announced once.

@@ -111,6 +111,7 @@ export const REQUESTS = {
   appendFile: Type.Object({ path: AbsolutePath, content: Content }, strict),
   truncateFile: Type.Object({ path: AbsolutePath, size: NonNegative }, strict),
   flushFile: Type.Object({ path: AbsolutePath }, strict),
+  flushDir: Type.Object({ path: AbsolutePath }, strict),
   renameFile: Type.Object({ from: AbsolutePath, to: AbsolutePath }, strict),
   listDir: Type.Object({ path: AbsolutePath }, strict),
   createDir: Type.Object({ path: AbsolutePath, recursive: Type.Optional(Type.Boolean()) }, strict),
@@ -187,6 +188,7 @@ export type Values = {
   appendFile: null;
   truncateFile: null;
   flushFile: null;
+  flushDir: null;
   renameFile: null;
   listDir: WireFileInfo[];
   createDir: null;

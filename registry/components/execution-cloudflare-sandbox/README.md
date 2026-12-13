@@ -112,9 +112,10 @@ the same value as this host's `PIKIT_SANDBOX_TOKEN`), `defaultHost` naming anoth
 - **Every operation of the protocol**, through one helper in the image (`images/pikit-sandbox`, Node,
   no packages). Each file operation is one short process that answers with pi-durable's `FileError`
   codes, mapped from Node's errno as pi-durable's local environment maps them. Writes create parent
-  directories. A file of up to `prefetch` bytes is sent whole. A larger one is read through a hard
-  link made when it was opened, so a rename afterwards changes nothing. Directory readers page a
-  listing.
+  directories. Rebuild the image when upgrading the Worker: `flushDir` needs the new helper to sync
+  the directory itself. A file of up to `prefetch` bytes is sent whole. A larger one is read through
+  a hard link made when it was opened, so a rename afterwards changes nothing. Directory readers
+  page a listing.
 - **Commands** run through the helper's `exec`, which gives the command a process group of its own
   and kills the whole group on stop. As execution-serve does: `execStart` starts under the client's
   id, `execRead` reads from a cursor, and `execKill` stops. Output goes through execution-serve's

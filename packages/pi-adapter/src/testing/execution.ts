@@ -6,7 +6,7 @@
  * - `createDurableExecutionConformance`: pi-durable's `ExecutionEnv`. pi-durable's own suite
  *   (`createEnvConformance`: binary and directory readers, `watch`, argv `exec`, output streams and
  *   window, timeout and abort), then what it does not check: `id` and paths, text reads and writes,
- *   `truncateFile`, `flushFile`, metadata, rename and remove, temporary files, a string command's
+ *   `truncateFile`, `flushFile`, `flushDir`, metadata, rename and remove, temporary files, a string command's
  *   `cwd`, `env` and `inheritEnv`, `spill`, a throwing `onOutput`, a missing working directory, and an
  *   environment without a shell or without `watch`. Run it on pi-durable's `NodeExecutionEnv` too: it is
  *   the reference.
@@ -148,6 +148,13 @@ export function createDurableExecutionConformance(
       value(await env.flushFile("f.txt", ctx), "flushFile");
       same(value(await env.readTextFile("f.txt", ctx), "readTextFile"), "kept", "the flushed file");
       same(code(await env.flushFile("missing.txt", ctx)), "not_found", "flushFile of a missing file");
+    }),
+
+    executionCase("flushDir flushes a directory and refuses files and missing paths", async (env) => {
+      value(await env.writeFile("dir/f.txt", "kept", ctx), "writeFile");
+      value(await env.flushDir("dir", ctx), "flushDir");
+      same(code(await env.flushDir("dir/f.txt", ctx)), "not_directory", "flushDir of a file");
+      same(code(await env.flushDir("missing", ctx)), "not_found", "flushDir of a missing directory");
     }),
 
     executionCase("fileInfo, exists and listDir describe what is there", async (env) => {

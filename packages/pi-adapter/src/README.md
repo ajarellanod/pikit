@@ -1,7 +1,7 @@
-# @pikit/pi-adapter: Pi (pi-durable 1.2) behind pikit's contracts
+# @pikit/pi-adapter: Pi behind pikit's contracts
 
 The only package that imports Pi: `@earendil-works/pi-durable`, `@earendil-works/chord`,
-`@earendil-works/pi-ai` and `@earendil-works/pi-mcp`, all exactly `1.2.0`. It implements
+`@earendil-works/pi-ai` and `@earendil-works/pi-mcp`, all exactly `1.10.0`. It implements
 `agent.runtime` on pi-durable's `Harness`, opens pi-durable's storage over pikit's `storage.sql`, and
 gives components Pi's tools, models, MCP client and execution environments by subpath.
 
@@ -49,6 +49,8 @@ and a Durable Object (storage-do). pi-durable's own storage conformance passes o
 - **exec**: several statements are split (strings, quoted identifiers, comments, trigger bodies
   respected) and, outside a transaction, run in one.
 - **close** waits for the facade's operations and never closes the app's database.
+- **Upgrades**: Pi migrates SQLite on open. Schema v3 stores indexed strings as plain text, not JSON
+  literals. Back up before upgrading: Pi 1.6 cannot reopen the migrated database.
 - **Table names** follow the storage rule: pi-durable's tables and indexes belong to runtime-pi, so
   they are opened with the prefix `runtime_pi_` (`DURABLE_TABLE_PREFIX`: `runtime_pi_conversations`,
   `runtime_pi_entries`, `runtime_pi_tasks`, `runtime_pi_submissions`…). The prefix is fixed: one
@@ -219,8 +221,8 @@ and a Durable Object (storage-do). pi-durable's own storage conformance passes o
 ## Images in a request (`images.ts`)
 
 pi-durable keeps every image in the conversation (a `read` of a PNG, a person's attachment) and sends all of
-them with every model request; pi 1.6 reads none of a model's `inputLimits` (`maxRequestBytes`,
-`images.maxPerRequest`), and compaction counts an image as ~1,200 tokens whatever its bytes. A thread that read
+them with every model request; Pi does not enforce a request-wide image budget from `inputLimits`
+(`maxRequestBytes`, `images.maxPerRequest`), and compaction counts an image as ~1,372 tokens whatever its bytes. A thread that read
 178 rendered frames sent 27 MB a request and ran its Durable Object out of memory on every turn.
 
 `createDurableRuntime` installs `imagesExtension` (`pikit.request-images`) and every conversation selects it
@@ -268,7 +270,7 @@ range on `runtime_pi_entries` (`storage/sqlite/storage.js`), and a context it ke
 before a new head (`advanceRange`). The summary request itself is text: pi-durable serializes the summarized
 messages without their images (`serializeConversation`). Between two compactions, though, every entry since the
 last one is loaded, images included, and the threshold counts tokens (the provider's usage of the last request,
-which holds only the images `requestImages` kept, plus pi-ai's ~1,200-token estimate an image after it): the
+which holds only the images `requestImages` kept, plus pi-ai's ~1,372-token estimate an image after it): the
 images left out of requests no longer count. A thread reading many images with little text grows in memory
 until its text and kept images reach the threshold (upstream proposal 20 asks pi-durable to count image bytes).
 

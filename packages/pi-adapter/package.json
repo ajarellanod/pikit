@@ -33,6 +33,7 @@
     "./providers/fireworks": "./src/providers/fireworks.ts",
     "./providers/github-copilot": "./src/providers/github-copilot.ts",
     "./providers/google": "./src/providers/google.ts",
+    "./providers/google-ai-ultra": "./src/providers/google-ai-ultra.ts",
     "./providers/google-vertex": "./src/providers/google-vertex.ts",
     "./providers/groq": "./src/providers/groq.ts",
     "./providers/huggingface": "./src/providers/huggingface.ts",
@@ -69,6 +70,7 @@
     "./api/bedrock-converse-stream": "./src/api/bedrock-converse-stream.ts",
     "./api/cloudflare-workers-ai-system-one": "./src/api/cloudflare-workers-ai-system-one.ts",
     "./api/google-generative-ai": "./src/api/google-generative-ai.ts",
+    "./api/google-interactions": "./src/api/google-interactions.ts",
     "./api/google-vertex": "./src/api/google-vertex.ts",
     "./api/llama-cpp-classify": "./src/api/llama-cpp-classify.ts",
     "./api/mistral-conversations": "./src/api/mistral-conversations.ts",
@@ -76,7 +78,10 @@
     "./api/openai-completions": "./src/api/openai-completions.ts",
     "./api/openai-decisions": "./src/api/openai-decisions.ts",
     "./api/openai-responses": "./src/api/openai-responses.ts",
+    "./api/openrouter-chat-images": "./src/api/openrouter-chat-images.ts",
     "./api/openrouter-images": "./src/api/openrouter-images.ts",
+    "./api/pi-decision": "./src/api/pi-decision.ts",
+    "./api/pi-image": "./src/api/pi-image.ts",
     "./api/pi-messages": "./src/api/pi-messages.ts",
     "./api/typesafe-system-one": "./src/api/typesafe-system-one.ts"
   },
@@ -87,10 +92,10 @@
     "bun": ">=1.4.0"
   },
   "dependencies": {
-    "@earendil-works/chord": "1.6.0",
-    "@earendil-works/pi-ai": "1.6.0",
-    "@earendil-works/pi-durable": "1.6.0",
-    "@earendil-works/pi-mcp": "1.6.0",
+    "@earendil-works/chord": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-durable": "1.10.0",
+    "@earendil-works/pi-mcp": "1.10.0",
     "@pikit/contracts": "workspace:*",
     "@pikit/core": "workspace:*",
     "typebox": "1.3.27"

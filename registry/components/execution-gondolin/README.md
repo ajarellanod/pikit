@@ -119,8 +119,8 @@ a VM or a command running); an idle one past that is dropped, least recently res
 rebuilt at its next `resolve`, its files untouched.
 
 - **Files without a VM.** `read`, `write`, `edit` and every `FileSystem` method work on the host
-  directories directly, with Pi's own `NodeExecutionEnv` underneath: a sandbox that never runs a
-  command never boots a VM. Paths are the guest's (`cwd` is `/workspace`, results say
+  directories directly through Pi's `NodeExecutionEnv`, including `flushFile` and `flushDir`.
+  A sandbox that never runs a command never boots a VM. Paths are the guest's (`cwd` is `/workspace`, results say
   `/workspace/...`), so the file tools and the shell agree; errors never show host paths.
 - **What the file tools change, the next command sees.** Gondolin's mount caches what the guest saw:
   entries and attributes for about a second in the guest, and directory listings in the host for five

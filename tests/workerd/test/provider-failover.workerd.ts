@@ -107,7 +107,8 @@ it("provider-failover in a real object: OpenAI's rate limit moves the request to
       const conversationId = await (conversations as AgentConversations).create(ctx);
       const conversation = { key: "test:failover", agent: "assistant", conversationId };
       await (runtime as AgentRuntime).dispatch({ requestId: "m1", conversation, prompt: "hello" }, ctx);
-      await expect.poll(() => answers, { timeout: 10_000 }).toEqual(["answer: hello"]);
+      // The first turn loads both lazy SDKs through Vitest's module runner in workerd.
+      await expect.poll(() => answers, { timeout: 30_000 }).toEqual(["answer: hello"]);
       expect(asked).toEqual([
         { url: "https://api.openai.com/v1/responses", key: "Bearer sk-openai-workerd" },
         { url: "https://api.anthropic.com/v1/messages", key: "sk-ant-workerd" },
@@ -119,7 +120,7 @@ it("provider-failover in a real object: OpenAI's rate limit moves the request to
     } finally {
       await app.stop();
     }
-  }));
+  }), 60_000);
 
 it("two conversations' objects share the cooldowns: after OpenAI's 429 in one, the other's first request goes to Anthropic alone", async () => {
   // A stub of its own each time: one made before a reset is broken.

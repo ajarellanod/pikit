@@ -1,7 +1,11 @@
 # Proposal for pi-durable: resume one conversation, not every one
 
-Status: draft for upstream (`@earendil-works/pi-durable`, written against 1.3.0; still so in 1.6.0). From pikit, which keeps
-many conversations in one storage on a server, and one per Durable Object on Cloudflare.
+Status: draft for upstream (`@earendil-works/pi-durable`, written against 1.3.0; re-checked 1.10.0,
+2026-12-12). [`resume()`](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/src/harness/types.ts#L1024-L1029)
+still takes no scope. [#12512](https://github.com/earendil-works/pi/issues/12512) (open) asks to
+pause dispatch across the Harness during shutdown, not to resume selected conversations.
+From pikit, which keeps many conversations in one storage on a server, and one per Durable Object
+on Cloudflare.
 
 ## Problem
 

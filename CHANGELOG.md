@@ -404,6 +404,15 @@ line names its area.
 
 ### Pi adapter (`@pikit/pi-adapter`)
 
+- Pi 1.10.0, from 1.6.0 (`chord`, `pi-ai`, `pi-durable`, `pi-mcp`, exact pins). **Back up before
+  deploying**: the first open migrates SQLite to schema v3 (plain text for indexed strings). Pi 1.6
+  cannot reopen it. The Harness now writes `pi.tool` v5 and `pi.live` v4.
+- Execution environments must implement `flushDir` alongside `flushFile`. Upgrade execution-remote
+  together with execution-serve or execution-cloudflare-sandbox and its container image. Custom Pi
+  extensions must use tagged tool parks, wraps, `onYield` and `beforeCompact` results.
+- New provider subpath `google-ai-ultra` and lazy APIs `google-interactions`, `openrouter-chat-images`,
+  `pi-decision` and `pi-image`.
+
 - Each model request's images are bounded (`images.ts`): the runtime installs `pikit.request-images` and every
   conversation selects it after its agent's extensions, so its `beforeRequest` hook runs last;
   `DurableRuntimeOptions.requestImages` (default `DEFAULT_IMAGE_BUDGET`), `boundImages`, `omittedImageText`.

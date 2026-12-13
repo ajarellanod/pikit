@@ -348,7 +348,7 @@ here changed. memory-sql's README and memory-recall's say how, and what proves i
   index of owners (as the [conversation directory](completed/conversation-directory.md) does for
   conversations).
 - **Facts without being asked**: a hook. `hook(GenerationTask, { onYield })` can nudge the model
-  ("if you learned something lasting, call remember") with `{ continue: ... }`, which costs a model
+  ("if you learned something lasting, call remember") with `{ kind: "continue", continue: ... }`, which costs a model
   request each time; `hook(CompactionTask, { beforeCompact })` sees what is about to be summarized and
   can start a durable task (`defineTask`, pi-durable README "Child Tasks") that asks a model for facts,
   idempotent by the compaction's `firstKept` entry. pi-hive also summarizes on compaction and on

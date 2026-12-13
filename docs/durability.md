@@ -8,7 +8,7 @@ Esta guía parte de conocimientos básicos de programación. Primero explica qu�
 cómo SQLite protege los datos, cómo pi-durable guarda el trabajo y cómo Cloudflare Durable Objects
 y Rivet permiten separar ese trabajo de una máquina concreta.
 
-**Alcance:** pi-durable 1.6.0, la versión fijada por este proyecto. Cloudflare está implementado en
+**Alcance:** pi-durable 1.10.0, la versión fijada por este proyecto. Cloudflare está implementado en
 pikit. Rivet se explica como tecnología investigada, **no como un despliegue disponible en pikit**:
 la [propuesta de integración](../features/deployment-rivet.md) se estudió sobre Rivet 2.3.27,
 commit `aa8800b`. Los detalles internos de estas plataformas pueden cambiar.
@@ -461,9 +461,13 @@ continúa.
 
 ### Una migración sin vuelta atrás
 
-pi-durable 1.4.0 migra el SQLite al esquema de la versión 2 **automáticamente** al abrirlo (reconstruye
-la tabla de tareas). Una base migrada no se puede abrir con 1.3.0 ni anteriores: un despliegue no puede
-volver atrás por debajo de esa versión con los mismos datos.
+Al abrir una base de Pi 1.6.0, pi-durable 1.10.0 la migra **automáticamente** del esquema SQLite v2
+al v3 (introducido en 1.8.0). Los identificadores de solicitud, los tipos de tarea y documento y las
+claves de documento pasan de cadenas JSON a texto plano. Si alguno contiene un carácter NUL o un
+sustituto Unicode aislado, la migración se cancela sin modificar los datos.
+
+Antes de desplegar, guarda una copia de la base. Pi 1.6.0 no puede abrir el esquema v3: para volver a
+esa versión hace falta restaurar la copia, no basta con revertir el código.
 
 Cloudflare ofrece además recuperación a puntos de los últimos 30 días para SQLite. Se llama
 *point-in-time recovery* (PITR), o recuperación a un punto en el tiempo. Un *bookmark* identifica una
@@ -664,8 +668,8 @@ espacio; recuperar puede repetir solicitudes externas, añadir latencia y genera
 
 ## Fuentes y siguientes lecturas
 
-- [pi-durable 1.6.0: README](https://github.com/earendil-works/pi/blob/v1.6.0/packages/durable/README.md)
-  y [especificación](https://github.com/earendil-works/pi/blob/v1.6.0/packages/durable/docs/spec.md):
+- [pi-durable 1.10.0: README](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/README.md)
+  y [especificación](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/docs/spec.md):
   commits, tareas, replay, vistas y límites del almacenamiento.
 - [Pi coding-agent: SessionManager](https://github.com/earendil-works/pi/blob/v1.2.0/packages/coding-agent/src/core/session-manager.ts):
   persistencia del historial JSONL, distinta del protocolo de tareas de pi-durable.

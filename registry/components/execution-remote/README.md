@@ -121,8 +121,9 @@ host, never migrated.
 
 ## The protocol
 
-`protocol.ts`, an identical copy in execution-serve (change both together; the registry's test fails
-while they differ): `POST <url>/execution/v1/sandboxes/<sandbox>/<operation>`, a JSON body,
+`protocol.ts` is identical in execution-remote, execution-serve and execution-cloudflare-sandbox.
+Upgrade the client and host together: Pi 1.10 requires `flushDir` as well as `flushFile`.
+Each request is a `POST <url>/execution/v1/sandboxes/<sandbox>/<operation>` with a JSON body,
 `Authorization: Bearer <token>`, and `Pikit-Agent: <agent>` for a conversation's sandbox (an agent's
 name, at most 100 characters; a malformed one is `400`; a header because every body is strict). The
 100-character bound is these components' own, not pikit's (`defineAgent` has none): a conversation

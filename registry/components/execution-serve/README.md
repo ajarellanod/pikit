@@ -110,7 +110,7 @@ restores it.
   needs the environment and keeps or makes its sandboxes. Its failure is `503`, its message only in
   this host's log.
 - **Every `ExecutionEnv` operation** (protocol.ts): files (`fileInfo`, `readTextFile`, `writeFile`,
-  `truncateFile`, `renameFile`, `remove`, `createTempFile`…), readers (`openBinaryReader` sends a file
+  `truncateFile`, `flushFile`, `flushDir`, `renameFile`, `remove`, `createTempFile`…), readers (`openBinaryReader` sends a file
   of up to `prefetch` bytes whole and keeps nothing open; a larger one, and every directory reader,
   is a handle), and commands. The environment's failures are `200 { ok: false, error }` with its
   own code; the protocol's are their status (`400`, `401`, `404`, `413`, `429`, `503`).

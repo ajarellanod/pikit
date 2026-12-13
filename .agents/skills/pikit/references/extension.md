@@ -45,14 +45,14 @@ defineExtension({
     hook(GenerationTask, {
       beforeRequest: ({ messages }, api, context) => ({ messages }),          // this request only; undefined: unchanged
       afterResponse: (message, api, context) => {},                          // every terminal provider message
-      onYield: (answer, api, context) => undefined,                          // { continue: "user text" } runs one more turn
+      onYield: (answer, api, context) => undefined,                          // { kind: "continue", continue: "user text" } runs one more turn
       afterTools: (assistant, results, api, context) => {},                  // a round's tools are all done
     }),
     hook(ToolTask, {
       beforeTool: (call, api, context) => undefined,  // { block: "reason" } refuses; { arguments } rewrites; a throw blocks
       afterTool: (call, result, api, context) => result,                     // replaces the result
     }),
-    hook(CompactionTask, { beforeCompact: (compaction, api, context) => undefined }), // { decline: true } or { summary }
+    hook(CompactionTask, { beforeCompact: (compaction, api, context) => undefined }), // { kind: "decline" } or { kind: "summary", summary }
   ],
   tools: [/* defineTool({ name, description, parameters: Type.Object({…}), replay, execute }) */],
   wraps: [/* wrapTool(tool, (t) => ({ ...t, execute: … })), wrapSection("key", (s) => s) */],

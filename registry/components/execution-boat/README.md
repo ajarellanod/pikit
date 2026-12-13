@@ -94,6 +94,7 @@ the base's: `size` and `template`. An agent `agents` does not name gets the base
   passwordless sudo). Each `FileSystem` method is one boat exec of a small Node script (`helper.ts`:
   the same `fs` calls as pi-durable's `NodeExecutionEnv`, so `not_found`, `is_directory`, symbolic
   links and `noFollow` behave as there), sent with the call: the VM keeps nothing of this component's.
+  `flushDir` opens the directory with `O_DIRECTORY` and calls `fsync` in the VM.
   Contents up to 48 KiB travel in the call; larger ones through a file in `/tmp/pikit` and boat's
   signed upload and download URLs (no size limit there; a file read whole is at most 64 MiB). A binary
   reader reads its file when it is opened; a directory reader takes the names when opened.

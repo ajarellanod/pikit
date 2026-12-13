@@ -28,7 +28,7 @@ here with the Pi version.
 | 17 | pi-durable | [Conversations newest first](#17-conversations-newest-first) | The dashboard reads every page to show the latest conversations first | low | **partly shipped** in pi-durable 1.1.0 ([#10546](https://github.com/earendil-works/pi/issues/10546)): newest first by creation, not by last activity |
 | 18 | pi-durable | [Idle-context timer on workerd](#18-idle-context-timer-on-workerd) | A Durable Object would stay alive ten minutes after each run | medium | **shipped** in pi-durable 1.4.0 (not sent by pikit): retention timers are declined in Workers; `WORKERS_SETTINGS` removed |
 | 19 | pi-ai | [OAuth refresh and `toAuth` in a bundle](#19-pi-ai-oauth-refresh-and-toauth-in-a-bundle) | A Worker carries every OAuth flow to use one subscription | medium | draft ([file](pi-ai-oauth-static-load.md)); worked around in the adapter (`oauth-flows.ts`) |
-| 20 | pi-durable | [Request size and images](#20-request-size-and-images) | A thread of images runs a Durable Object out of memory | **high** | draft (here); worked around in the adapter (`images.ts`, `compaction.ts`); upstream [#10162](https://github.com/earendil-works/pi/issues/10162) is open |
+| 20 | pi-durable | [Request size and images](#20-request-size-and-images) | A thread of images runs a Durable Object out of memory | **high** | draft (here); [#10162](https://github.com/earendil-works/pi/issues/10162) open, [#12946](https://github.com/earendil-works/pi/issues/12946) auto-closed; pi-ai 1.8.0 detects another overflow, but `images.ts` and `compaction.ts` stay |
 
 Contributions we could offer instead of asking: a Postgres backend of pi-durable's `Storage`
 ([storage-postgres](../../features/storage-postgres.md)). A Durable Object example is no longer one:
@@ -37,6 +37,18 @@ pi-durable 1.1.0 ships `openDurableObjectSqliteStorage`. pikit keeps `storage-do
 `storage.sql`'s line, which pikit's own tables share (1.3.0's adapters share that queue among Pi's
 own storages, and host tables join it only through Pi's adapter, which `storage.sql` does not import). pi-durable ships its own `ExecutionEnv` suite (`createEnvConformance`); pikit runs it and keeps only the cases it
 lacks (`packages/pi-adapter/src/testing/execution.ts`), which could be offered to it.
+
+Re-checked against Pi 1.10.0 (2026-12-12, pikit went from 1.6.0 to 1.10.0): no workaround to remove.
+For 20, [pi-ai](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/CHANGELOG.md) now
+recognizes OpenCode Go's request-size error, but there is still no image budget across a request.
+For 3 to 5, 13 and 15 to 17, [pi-durable](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/CHANGELOG.md)
+renamed `submit(tx, draft)` to `admit(tx, draft)` without adding caller attributes, run identity or
+timestamps. There is still one writer, `resume()` is Session-wide, `abortSubmission` takes one id
+and no reason, and scans have no last-activity order. For 12 and 19, `select` still has no default
+and the OAuth loader still reads `import.meta.url`. For 10, [Chord](https://github.com/earendil-works/pi/blob/v1.10.0/packages/chord/CHANGELOG.md)
+lists breaking changes in every release since 1.6.0, including both patches (1.6.1 and 1.9.1);
+its README makes no semver promise for the entry points. [pi-mcp](https://github.com/earendil-works/pi/blob/v1.10.0/packages/mcp/CHANGELOG.md)
+still calls `fetch` without a receiver (11).
 
 Re-checked against Pi 1.6.0 (2026-11-20, pikit went from 1.5.0 to 1.6.0): every proposal open above
 stands, and no issue was opened, shipped or declined for them since 1.5.0. pi-durable 1.6.0's signals,
@@ -206,6 +218,8 @@ When the adapter's Pi pins move (`packages/pi-adapter/package.json`):
   `not planned`. pi-durable 1.2.0 fails the whole Harness on any storage error (its README, Errors),
   which a fencing storage could use, but ids are still minted in memory. 1.5.0 adds
   `HarnessOptions.readOnly`, a viewer of a Session another process drives: still one writer.
+  [#12507](https://github.com/earendil-works/pi/issues/12507) (open) asks for Postgres behind
+  Chord's store for `StoreStorage`, not for several writers sharing a Session.
 - **pikit meanwhile.** One process per storage: one replica on a server, one object per chat on
   Cloudflare. [Replicas](../../features/replicas.md) and [Postgres](../../features/storage-postgres.md)
   record the limit.
@@ -268,8 +282,8 @@ When the adapter's Pi pins move (`packages/pi-adapter/package.json`):
   `esbuild` are gone.
 
 ## 10. Chord: a stability statement
-- **Problem.** Chord is 1.0 by lockstep versioning with Pi, while its `PLANNING.md` says it is not a
-  stable public contract yet (0.87 → 1.0 changed 49 files, +10k/−5k lines). Libraries cannot tell
+- **Problem.** Chord reached 1.0 by lockstep versioning with Pi, while its `PLANNING.md` at the time
+  said it was not a stable public contract yet (0.87 → 1.0 changed 49 files, +10k/−5k lines). Libraries cannot tell
   what they may build on. 1.2.0 replaced its facet and service runtime outright (a typed host runtime;
   `defineService` and the remote services removed), keeping only `./context`, `./delta` and the
   replicated-state names, which are what pikit uses. 1.3.0, a minor, broke the host runtime again
@@ -302,7 +316,8 @@ When the adapter's Pi pins move (`packages/pi-adapter/package.json`):
 - **Problem.** A host that delivers answers outside the process (a chat channel) must know, durably
   and exactly, which runs ended and in what order, to deliver each once, even if it crashed right
   after pi-durable settled them. A terminal `SubmissionRecord` carries neither when it was settled
-  nor which run settled it: `SubmissionRecordBase` is `{ id, conversationId, requestId? }`; `done`
+  nor which run settled it: `SubmissionRecordBase` is `{ id, conversationId, requestId?, trace?, notify? }`;
+  `notify` signals a task in the settling commit but provides no scan cursor or run id. `done`
   adds `entry` and `answer`, `unanswered` adds `entry?`, `reason`, `detail`. `scanSubmissions` filters
   by conversation and status and pages by submission id, not by settlement.
 - **Consequences.** Live, a host groups inputs by the commit that settles them
@@ -357,6 +372,8 @@ When the adapter's Pi pins move (`packages/pi-adapter/package.json`):
   `abandoned` and its own detail, and removes it from `pi.inbox` (`InboxDoc`) itself, so it relies
   on pi-durable's inbox document. Covered by `recovery.test.ts` ("abandon settles the queued
   requests unanswered…"); it stays a single commit.
+- **Related.** [#12385](https://github.com/earendil-works/pi/issues/12385) (open) asks to abort
+  a run only if it is still current and report withdrawn inputs, not to settle selected inputs with a reason.
 - **Ask (minor).** `abortSubmission(ids, context, { reason, detail })`: several ids, one commit, the
   host's reason and detail. Additive. Low priority: pikit's version works and is tested.
 
@@ -430,11 +447,12 @@ When the adapter's Pi pins move (`packages/pi-adapter/package.json`):
   for Discord first.
 
 ## 20. Request size and images
-- **Problem.** pi-durable keeps every image of a conversation and sends all of them with every model request.
+- **Problem.** By default pi-durable sends every image in the active context with each model request.
   pi-ai's catalog declares `inputLimits.maxRequestBytes` (32 MiB for Anthropic) and `images.maxPerRequest`
-  (100 / 600), but nothing reads them (`models.md`: "Pi does not yet rewrite or reject history based on
-  them"). Compaction counts tokens and estimates an image at 4,800 characters (~1,200 tokens) whatever its
-  bytes, so on a 1M-token model it waits for ~950k tokens while the bytes grow.
+  (100 / 600), but [Pi does not rewrite or reject history based on them](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/models.md#L102).
+  Compaction [estimates an image at 4,800 characters](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/utils/estimate.ts#L15-L16)
+  (~1,372 tokens at 3.5 characters per token) whatever its bytes, so on a 1M-token model it waits for
+  ~950k tokens while the bytes grow.
 - **Evidence.** A pikit project on Cloudflare (128 MB per Durable Object): a designer's thread read 178 rendered
   frames (25 MB of base64); each request was 27 MB with 883k input tokens, and building it ran the object out
   of memory on every turn ("the host stopped while the model was answering, on attempt 4"). Pi
@@ -445,8 +463,16 @@ When the adapter's Pi pins move (`packages/pi-adapter/package.json`):
   the prompt cache; each image left out a text in place naming the file), as Claude Code and OpenCode do.
   `compaction.ts`: `maxContextTokens` derives `compaction.modelOverrides` so a large-window model compacts
   earlier.
+- **Upstream.** pi-durable 1.8.0's `pi-images` processor reduces the memory needed to resize one image,
+  not the total sent. [#12946](https://github.com/earendil-works/pi/issues/12946) asks for a byte budget
+  and reports that even a `ContextEdit` leaves the original images in the [context range](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/src/harness/context.ts#L199-L210).
+  It was auto-closed `not planned` on 2026-12-09 (`untriaged`); #10162 remains open.
+  pi-ai recognizes HTTP 413 and, since 1.8.0, OpenCode Go's HTTP 400 `decoded body exceeds ... bytes`
+  ([#12625](https://github.com/earendil-works/pi/issues/12625), completed). pi-durable can then
+  [compact once and retry](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/src/harness/generation.ts#L872-L889)
+  if compaction is enabled and there is a cut. That cannot prevent running out of memory building the request.
 - **Ask.** (1) Enforce the model's `inputLimits` when building a request: cut the oldest images (or the request)
-  to `maxRequestBytes` and `images.maxPerRequest`, with hysteresis, and compact-and-retry on a 413 or a
+  to `maxRequestBytes` and `images.maxPerRequest`, with hysteresis, and compact-and-retry on a
   too-many-images error instead of failing for good. (2) Count image bytes in compaction's estimate (bytes / 4,
   or a threshold of stored image bytes), so a thread of images compacts. With both, pikit's hook and override
   go.

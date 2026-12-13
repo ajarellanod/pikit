@@ -1,7 +1,7 @@
 # When pikit moves to Chord
 
-**Decision: not now.** Last validated 2026-11-20, against Pi 1.6.0 (`@earendil-works/chord` 1.6.0,
-and 1.5.1, which pikit skipped): G1 and G2. All gates last ran 2026-10-13 against 1.2.0, with the spike on branch
+**Decision: not now.** Last validated 2026-12-12, against Pi 1.10.0 (`@earendil-works/chord` 1.10.0):
+G1 and G2 both fail. All gates last ran 2026-10-13 against 1.2.0, with the spike on branch
 `spike/chord-core` (commit `2036e40`). Next validation: the next Pi pin bump
 ([upstream/README.md](upstream/README.md), "At each Pi pin bump", step 4).
 
@@ -29,15 +29,15 @@ Move only when **every** gate passes. Each has a check anyone can run, and its r
 The commands assume the Pi checkout next to this one (`../pi`, AGENTS.md) and `<v>` the Pi version
 being checked (`git -C ../pi fetch --tags` first).
 
-| Gate | Passes when | 1.2.0 | 1.3.0 | 1.4.0 | 1.5.0 | 1.6.0 |
-|---|---|---|---|---|---|---|
-| G1 Stable API | Chord says which entry points follow semver, the kernel's among them, and no minor broke them | fail | fail | fail | fail | fail |
-| G2 One Chord | a context of another Chord keeps its cancellation, or the kit enforces one Chord | fail | fail | fail | fail | fail |
-| G3 Kernel guarantees | core's own suite passes over Chord without rebuilding core | fail (44/49) | not re-run | not re-run | not re-run | not re-run |
-| G4 Green everywhere | the repository and the workerd lane pass over Chord | fail (10 failures) | not re-run | not re-run | not re-run | not re-run |
-| G5 SPEC decision | SPEC lets the kernel import Pi | not taken | not re-run | not re-run | not re-run | not re-run |
-| G6 A reason | a feature needs what only Chord gives | none | not re-run | not re-run | none | not re-run |
-| G7 Worth it | the kernel loses most of its own code | 9 % | not re-run | not re-run | not re-run | not re-run |
+| Gate | Passes when | 1.2.0 | 1.3.0 | 1.4.0 | 1.5.0 | 1.6.0 | 1.10.0 |
+|---|---|---|---|---|---|---|---|
+| G1 Stable API | Chord says which entry points follow semver, the kernel's among them, and no minor broke them | fail | fail | fail | fail | fail | fail |
+| G2 One Chord | a context of another Chord keeps its cancellation, or the kit enforces one Chord | fail | fail | fail | fail | fail | fail |
+| G3 Kernel guarantees | core's own suite passes over Chord without rebuilding core | fail (44/49) | not re-run | not re-run | not re-run | not re-run | not re-run |
+| G4 Green everywhere | the repository and the workerd lane pass over Chord | fail (10 failures) | not re-run | not re-run | not re-run | not re-run | not re-run |
+| G5 SPEC decision | SPEC lets the kernel import Pi | not taken | not re-run | not re-run | not re-run | not re-run | not re-run |
+| G6 A reason | a feature needs what only Chord gives | none | not re-run | not re-run | none | not re-run | not re-run |
+| G7 Worth it | the kernel loses most of its own code | 9 % | not re-run | not re-run | not re-run | not re-run | not re-run |
 
 ### G1. Stable API
 
@@ -50,8 +50,8 @@ and `./context` are among them, and no release since the last validation broke t
 *Check:*
 
 ```bash
-git -C ../pi show v<v>:packages/chord/README.md | rg -n -i 'semver|stable|experimental'
-git -C ../pi show v<v>:packages/chord/docs/spec.md | rg -n -i 'semver|stable|experimental'
+git -C ../pi grep -n -iE 'semver|semantic version|stability|stable API|experimental' v<v> -- \
+  packages/chord/{README.md,docs/design.md,docs/decisions.md,src/index.ts}
 git -C ../pi show v<v>:packages/chord/CHANGELOG.md | rg -n '^## |Breaking'
 ```
 
@@ -84,6 +84,13 @@ patch, made Chord v2 the root and removed v1: the root no longer exports `Contex
 `./watch` (the adapter's imports moved); `startWorker` lost `telemetry`, `createWorkers` returns a
 promise, `host.reload` restarts every live object. 1.6.0, a minor, lists 3 more: `createWorkers`
 requires `store`, `telemetryIngestFacet` requires `admit`, `query_failed` carries `query`.
+
+*1.10.0: fail.* No semver promise for the root or `./context`. The README calls `./sync`
+experimental; [the root itself](https://github.com/earendil-works/pi/blob/v1.10.0/packages/chord/src/index.ts#L1)
+calls Chord v2 experimental. The changelog lists 35 breaking changes from 1.6.1 through 1.10.0.
+In 1.7.0 remote contracts lost variants in favour of `grantable` and `flags`; in 1.8.0 ticks replaced
+both, and `defineDocument` and `self.document` replaced `defineState` and `self.state`. By 1.9.0 the
+link protocol had moved from 1 to 5. In 1.10.0 plugin builds reject unlisted subpaths of host packages.
 
 ### G2. One Chord
 
@@ -120,6 +127,12 @@ argument order). `toChord` in the adapter still re-attaches the signal, not the 
 
 *1.6.0: fail.* `src/context` is unchanged since 1.5.0: line 31 still returns
 `this.value(ABORT_SIGNAL_CONTEXT_KEY)`, and `get telemetry()` its private key.
+
+*1.10.0: fail.* [The getters](https://github.com/earendil-works/pi/blob/v1.10.0/packages/chord/src/context/index.ts#L18-L36)
+still look up module-private symbols for both cancellation and telemetry. `withContextValue` delegates
+unmatched keys to `parent.value(key)`, not the parent's getters. The 1.7.0 fix to `awaitWithContext`
+handles a late rejection after cancellation, not a lost signal. Keep `toChord`: `withAbortSignal`
+reads the parent's signal and stores the result under Chord's own key.
 
 ### G3. Kernel guarantees without rebuilding them
 
@@ -228,3 +241,4 @@ before running. A new Chord API may let the spike drop glue: try it, it is what 
 | 2026-10-20 | 1.3.0 | not now | G1 and G2 only, both fail: 17 breaking changes in a minor (typed principals, async `get`, protocol 4), no stability statement; `abortSignal` unchanged. Spike not re-run. |
 | 2026-11-05 | 1.4.0, 1.5.0 | not now | G1, G2 and G6, checked for both (pikit went from 1.3.0 to 1.5.0). G1 fails: no stability statement; 1.4.0 broke `./context` (`telemetry` required, which pikit's `Context` now carries), 1.5.0 lists 7 breaking changes (pi-schema instead of TypeBox, `traceIn`'s argument order, tagged watch calls and ends). G2 fails and widened: `telemetry` is read by a private key too. G6: none. Dependencies: `typebox` gone, `@earendil-works/pi-schema` and `pi-telemetry`, `esbuild` and `ws` optional peers (only Chord v2's plugins and HTTP import them). Spike not re-run. |
 | 2026-11-20 | 1.5.1, 1.6.0 | not now | G1 and G2 only, both fail (pikit went from 1.5.0 to 1.6.0). G1: no stability statement (the README marks only `./sync` experimental); 1.5.1 made v2 the root and removed v1, so the root no longer exports `Context`, `JsonValue`, `copyJson` or the watch types (the adapter now imports them from `./context`, `./json` and `./watch`), and 1.6.0 lists 3 more breaking changes (`createWorkers`' `store`, `telemetryIngestFacet`'s `admit`, `query_failed`'s `query`). G2: `src/context` unchanged. Spike not re-run. |
+| 2026-12-12 | 1.6.1 to 1.10.0 | not now | G1 and G2 only, both fail. The root still says experimental; remote contracts changed twice in two minors. The plugin build's new check for duplicate host packages does not preserve a foreign context's signal or telemetry. Keep the adapter bridge. Spike not re-run. |

@@ -336,6 +336,11 @@ class BoatExecutionEnv implements ExecutionEnv {
     return this.done(await this.op({ op: "flush", path: target }, target, context));
   }
 
+  async flushDir(path: string, context: Context): Promise<Result<void, FileError>> {
+    const target = this.abs(path);
+    return this.done(await this.op({ op: "flush", path: target, directory: true }, target, context));
+  }
+
   async renameFile(sourcePath: string, destinationPath: string, context: Context): Promise<Result<void, FileError>> {
     const from = this.abs(sourcePath);
     return this.done(await this.op({ op: "rename", from, to: this.abs(destinationPath) }, from, context));

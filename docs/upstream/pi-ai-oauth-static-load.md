@@ -1,11 +1,11 @@
 # Proposal for pi-ai: OAuth refresh and `toAuth` reachable in a bundle
 
-Status: draft for upstream (`@earendil-works/pi-ai`, written against 1.3.0; still so in 1.6.0, whose
-`auth/oauth/load.ts` still reads `import.meta.url`; 1.5.1 added `@earendil-works/pi-ai/lazy-oauth`
-(`registerLazyOAuthFlows()`: each flow through a literal dynamic `import()`, loaded at its first use),
-which pikit could call in place of `registerBunOAuthFlows()` once `oauth-flows.test.ts` shows a
-wrangler bundle refreshing with it). From pikit, whose agents run in
-Cloudflare Workers (one Durable Object per conversation), bundled by wrangler (esbuild).
+Status: draft for upstream (`@earendil-works/pi-ai`, written against 1.3.0; re-checked 1.10.0,
+2026-12-12). The [default loader](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/auth/oauth/load.ts#L14-L15)
+still reads `import.meta.url.endsWith(...)` and imports a variable URL. Both `refresh` and `toAuth`
+[still load the flow](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/auth/helpers.ts#L58-L59).
+From pikit, whose agents run in Cloudflare Workers (one Durable Object per conversation), bundled
+by wrangler (esbuild).
 
 ## Problem
 
@@ -22,9 +22,11 @@ bundle, both fail, so a stored subscription credential cannot be used at all, le
   Worker bundle: `TypeError: Cannot read properties of undefined (reading 'endsWith')`;
 - past that, the `import()` names a module the bundle does not have.
 
-The one way around it is `@earendil-works/pi-ai/bun-oauth`'s `registerBunOAuthFlows()`, documented
+pikit uses `@earendil-works/pi-ai/bun-oauth`'s `registerBunOAuthFlows()`, documented
 for Bun's standalone binaries: all or nothing, it imports every flow statically, with their
-callback servers and GitHub Copilot's model catalog.
+callback servers and GitHub Copilot's model catalog. Since 1.5.1, [`registerLazyOAuthFlows()`](https://github.com/earendil-works/pi/blob/v1.10.0/packages/ai/src/lazy-oauth.ts)
+from `@earendil-works/pi-ai/lazy-oauth` registers literal dynamic imports for Node bundles with
+code splitting. It still registers every flow; refreshing with it in a wrangler bundle remains untested here.
 
 ## Evidence
 

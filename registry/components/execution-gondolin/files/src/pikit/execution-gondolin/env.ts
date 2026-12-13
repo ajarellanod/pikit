@@ -267,6 +267,10 @@ class GondolinExecutionEnv implements ExecutionEnv {
     return this.onHost(path, true, context, (host) => this.host.flushFile(host, context));
   }
 
+  flushDir(path: string, context: Context): Promise<Result<void, FileError>> {
+    return this.onHost(path, true, context, (host) => this.host.flushDir(host, context));
+  }
+
   renameFile(sourcePath: string, destinationPath: string, context: Context): Promise<Result<void, FileError>> {
     // Both ends as themselves: renaming a link moves the link.
     return this.changing(sourcePath, false, context, (source) =>

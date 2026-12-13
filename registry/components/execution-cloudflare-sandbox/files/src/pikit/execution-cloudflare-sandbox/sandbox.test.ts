@@ -125,6 +125,8 @@ describe("the protocol's operations, on the container", () => {
     await call(sandbox, "truncateFile", { path: file, size: 3 });
     expect(readFileSync(file, "utf8")).toBe("one");
     await call(sandbox, "flushFile", { path: file });
+    await call(sandbox, "flushDir", { path: `${container.root}/notes` });
+    expect(await outcome(sandbox, "flushDir", { path: file })).toMatchObject({ ok: false, error: { code: "not_directory" } });
     await call(sandbox, "renameFile", { from: file, to: `${container.root}/b.txt` });
     await call(sandbox, "createDir", { path: `${container.root}/d/e`, recursive: true });
     const listed = await call(sandbox, "listDir", { path: container.root });

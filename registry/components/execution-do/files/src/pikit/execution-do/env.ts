@@ -8,7 +8,7 @@
  * - **`id`**: the object's files are its own, so each object is its own namespace (`execution-do:<object id>`):
  *   pi-durable serializes `edit` and `write` on one file by `id` and path, and two objects in one
  *   isolate never wait on each other.
- * - **`truncateFile`** cuts or zero-extends a file; **`flushFile`** has nothing to flush (a write is a
+ * - **`truncateFile`** cuts or zero-extends a file; **`flushFile` and `flushDir`** have nothing to flush (a write is a
  *   committed row of the object's SQL) and answers whether the file is there.
  * - **`openBinaryReader`** reads the file once, when it is opened: rows have no inode to hold on to,
  *   so the reader keeps the file it opened, through a rename or a replacement of its path, as Node's
@@ -318,6 +318,13 @@ class DurableObjectExecutionEnv implements ExecutionEnv {
       // Every write is already a committed row of the object's SQL: nothing to flush.
       const node = this.files.stat(target);
       if (node.kind === "dir") throw fsError("EISDIR", "fsync", target);
+    });
+  }
+
+  flushDir(path: string, context: Context): Promise<Result<void, FileError>> {
+    const target = this.abs(path);
+    return attempt(target, context, () => {
+      if (this.files.stat(target).kind !== "dir") throw fsError("ENOTDIR", "fsync", target);
     });
   }
 

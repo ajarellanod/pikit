@@ -27,7 +27,8 @@ context, and refuses to start without it, or on an object without SQLite.
 
 - **Files in the object's SQL.** Every file, directory and symlink is a row of `execution_do_nodes`;
   a file's bytes are rows of `execution_do_chunks`, 1 MB each (a row holds at most 2 MB). They survive
-  evictions and deploys, like everything the object stores. The agent works in `root` (`/work`);
+  evictions and deploys, like everything the object stores. `flushFile` and `flushDir` check the
+  path and its kind; there is no separate buffer to flush. The agent works in `root` (`/work`);
   `/tmp` and the rest of the tree are the object's too.
 - **A shell without processes.** [just-bash](https://github.com/vercel-labs/just-bash): pipes,
   redirections, loops, functions, and about 80 commands (`ls`, `cat`, `grep`, `sed`, `awk`, `find`,

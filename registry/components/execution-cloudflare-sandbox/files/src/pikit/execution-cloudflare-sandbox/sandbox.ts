@@ -623,6 +623,7 @@ export class Sandbox {
     appendFile: ({ path, content }) => this.file<null>("write", { path, append: true }, undefined, textOf(content)),
     truncateFile: ({ path, size }) => this.file<null>("truncate", { path, size }),
     flushFile: ({ path }) => this.file<null>("flush", { path }),
+    flushDir: ({ path }) => this.file<null>("flush", { path, directory: true }),
     renameFile: ({ from, to }) => this.file<null>("rename", { from, to }),
     listDir: ({ path }) => this.file<WireFileInfo[]>("list", { path }),
     createDir: ({ path, recursive }) => this.file<null>("mkdir", { path, ...(recursive !== undefined && { recursive }) }),

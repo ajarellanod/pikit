@@ -90,9 +90,10 @@ code is gone) keeps them until the next message, or until they are abandoned (be
 `restart_limit`. A model request in flight when the process died is not sent again: it is a failed
 attempt, retried after its backoff, and with no retry left the run fails with code `interrupted`.
 
-**Upgrading from Pi 1.3.** pi-durable 1.4.0 migrates its SQLite tables (`runtime_pi_*`) to schema
-version 2 when it first opens them, automatically and for good: a runtime-pi built on Pi 1.3 cannot
-open them after, so a deploy cannot be rolled back past it with the same database.
+**Upgrading from Pi 1.6.** Back up the database before deploying. At first open pi-durable 1.10.0
+migrates `runtime_pi_*` to SQLite schema v3 (introduced in 1.8.0). Indexed strings are plain text,
+not JSON literals. A NUL or lone surrogate in one refuses the migration without changing the database.
+Pi 1.6 cannot open v3: rolling back requires restoring the backup, not just the old code.
 
 Each agent names its model as `provider/modelId`, so different agents can use different providers.
 Install one `model.provider` component per provider.
@@ -288,7 +289,7 @@ before the window is full", has the evidence).
 - `requestImages` does not make the history smaller: until a compaction, every image stored since the last one is
   loaded to build each request, and only the body sent shrinks. What bounds that is compaction, which counts
   tokens, not bytes: the provider's count of the last request (which holds only the images kept) plus pi-ai's
-  estimate of what followed (~1,200 tokens an image, whatever its size). So the images left out no longer count
+  estimate of what followed (~1,372 tokens an image, whatever its size). So the images left out no longer count
   at all: a thread that reads images with little text between them grows in memory until its text, and the
   images kept, pass the compaction threshold. Set `maxContextTokens` where conversations read many images; a
   compaction triggered by the stored images' bytes is not there yet (upstream proposal 20).

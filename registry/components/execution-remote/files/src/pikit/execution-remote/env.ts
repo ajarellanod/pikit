@@ -467,6 +467,10 @@ export class RemoteExecutionEnv implements ExecutionEnv {
     return this.file("flushFile", path, (absolute) => ({ path: absolute }), () => ok(undefined), context);
   }
 
+  flushDir(path: string, context: Context): Promise<Result<void, FileError>> {
+    return this.file("flushDir", path, (absolute) => ({ path: absolute }), () => ok(undefined), context);
+  }
+
   renameFile(sourcePath: string, destinationPath: string, context: Context): Promise<Result<void, FileError>> {
     return this.file("renameFile", sourcePath, (absolute) => ({ from: absolute, to: this.abs(destinationPath) }), () => ok(undefined), context);
   }

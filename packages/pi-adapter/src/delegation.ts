@@ -25,7 +25,7 @@
  * - **`list`, `steer`, `cancel`** control the background tasks of the calling conversation, and only
  *   those: they read its own `pikit.delegations`, so another conversation's id is `not_found`. A task's
  *   result is recorded there (bounded) in the commit that fixes what the reporter reports, so `list`
- *   survives restarts. A steer is recorded and admitted to the child in one commit (`submit(tx, draft)`),
+ *   survives restarts. A steer is recorded and admitted to the child in one commit (`admit(tx, draft)`),
  *   and refused once the result is fixed; the reporter waits for every recorded steer before it fixes
  *   it, so a steer that could not join the child's run (it came after its last tool round, and started
  *   a run of its own) is reported, never lost: the report is the last run's answer. A cancel marks the
@@ -406,7 +406,7 @@ const statusOf = (record: Delegation): DelegationStatus => record.result?.kind ?
  */
 async function admitTo(tx: Tx, parent: ConversationId, id: string, child: ConversationHandle, draft: InputSubmissionDraft): Promise<boolean> {
   if ((await tx.doc(DelegationsDoc, parent))[id]?.cancelled === true) return false;
-  await child.submit(tx, draft);
+  await child.admit(tx, draft);
   return true;
 }
 

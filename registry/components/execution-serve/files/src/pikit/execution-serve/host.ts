@@ -347,6 +347,7 @@ export class SandboxHost {
     appendFile: async (scope, { path, content }, ctx) => done(await (await this.env(scope, ctx)).appendFile(path, contentOf(content), toChord(ctx))),
     truncateFile: async (scope, { path, size }, ctx) => done(await (await this.env(scope, ctx)).truncateFile(path, size, toChord(ctx))),
     flushFile: async (scope, { path }, ctx) => done(await (await this.env(scope, ctx)).flushFile(path, toChord(ctx))),
+    flushDir: async (scope, { path }, ctx) => done(await (await this.env(scope, ctx)).flushDir(path, toChord(ctx))),
     renameFile: async (scope, { from, to }, ctx) => done(await (await this.env(scope, ctx)).renameFile(from, to, toChord(ctx))),
     listDir: async (scope, { path }, ctx) => answer(await (await this.env(scope, ctx)).listDir(path, toChord(ctx)), (entries) => entries.map(wireInfo)),
     createDir: async (scope, { path, recursive }, ctx) => done(await (await this.env(scope, ctx)).createDir(path, recursive === undefined ? undefined : { recursive }, toChord(ctx))),

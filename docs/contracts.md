@@ -958,8 +958,9 @@ producer/consumer boundary, not every shape or browser rendering.
 
 All three are pi-durable's `ExecutionEnv` (files and a shell), in `@pikit/pi-adapter`.
 
-- **`execution`**: the filesystem the agent's file tools work on. Its `exec` may answer
-  `shell_unavailable`.
+- **`execution`**: the filesystem the agent's file tools work on. `flushFile` persists file content;
+  `flushDir` persists a directory's entries and returns `not_directory` for a regular file.
+  Its `exec` may answer `shell_unavailable`.
 - **`execution.shell`**: the same, provided only when `exec` really runs commands. `tool-bash`
   requires it.
 - **`workspace`**: `resolve(conversation, ctx): Promise<{ env }>`, each conversation's environment,

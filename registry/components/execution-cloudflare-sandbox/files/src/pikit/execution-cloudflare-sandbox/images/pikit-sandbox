@@ -162,10 +162,9 @@ const operations = {
     }
     return null;
   },
-  async flush({ path: at }) {
-    const file = await fsp.open(at, "r+");
+  async flush({ path: at, directory }) {
+    const file = await fsp.open(at, directory ? fs.constants.O_RDONLY | fs.constants.O_DIRECTORY : "r+");
     try {
-      if ((await file.stat()).isDirectory()) throw new Refused("is_directory", "Is a directory", at);
       await file.sync();
     } finally {
       await file.close();

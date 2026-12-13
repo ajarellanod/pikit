@@ -2,7 +2,9 @@
 
 Status: **shipped** in pi-durable 1.3.0 as `SqliteStorage.open(db, { prefix })`
 ([#10937](https://github.com/earendil-works/pi/pull/10937), not sent by pikit); pikit opens it with
-`runtime_pi_` and the exception below is gone. Kept as the record of the ask. Written against 1.2.0
+`runtime_pi_` and the exception below is gone. Re-checked [the prefix option in 1.10.0](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/src/storage/sqlite/storage.ts#L133-L141)
+(2026-12-12): 1.8.0 changed indexed string values from JSON literals to plain text, not the table
+prefix. Kept as the record of the ask. Written against 1.2.0
 for `@earendil-works/pi-durable`, from pikit, whose
 components share one SQL database per app (a SQLite file on a server, a Durable Object's SQLite on
 Cloudflare).

@@ -99,8 +99,8 @@ const ops = {
   },
   truncate() { const fd = fs.openSync(r.path, "r+"); try { fs.ftruncateSync(fd, r.size); } finally { fs.closeSync(fd); } return null; },
   flush() {
-    const fd = fs.openSync(r.path, "r+");
-    try { if (fs.fstatSync(fd).isDirectory()) throw fail("EISDIR", "Is a directory"); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    const fd = fs.openSync(r.path, r.directory ? fs.constants.O_RDONLY | fs.constants.O_DIRECTORY : "r+");
+    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     return null;
   },
   rename() { fs.renameSync(r.from, r.to); return null; },

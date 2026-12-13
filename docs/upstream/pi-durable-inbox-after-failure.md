@@ -3,7 +3,8 @@
 Status: **shipped** in pi-durable 1.4.0 as `settings.afterFailedRun` (`keep` | `continue` |
 `withdraw`), not sent by pikit: with `continue` the commit that ends a run failed by the model
 (`model_error`, `no_model`; since 1.5.0 also `interrupted`, `restart_limit`, `nothing_to_answer`,
-`turn_limit`) places what is queued. A faulted or orphaned run keeps its inbox (Pi's spec, section 6).
+`turn_limit`) places what is queued. Re-checked [the setting and failure reasons in 1.10.0](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/src/harness/types.ts#L796-L801)
+(2026-12-12). A faulted or orphaned run keeps its inbox (Pi's spec, section 6).
 pikit's runtime sets `continue` and its workaround below is removed. Kept as the record of what was
 asked. From pikit, which runs Pi agents behind chat channels.
 

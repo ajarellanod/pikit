@@ -369,7 +369,8 @@ written here. Status (built or not) is not tracked here, as for the kernel.
   (binary files in chunks: a row holds at most 2 MB): a simulated shell (just-bash) with `git`
   (isomorphic-git), `curl` (`fetch`) and `node` (QuickJS compiled to WebAssembly, bundled: a Worker
   cannot compile at run time) as host commands. Pi's own `bash`, `read`, `write` and `edit` tools run
-  on it unchanged. Files inside `.git` change only through `git`. **On the durable target the agent
+  on it unchanged. Pi's `flushFile` and `flushDir` check the path and its kind: file content and
+  directory entries are already stored in SQL. Files inside `.git` change only through `git`. **On the durable target the agent
   never holds the GitHub credential**, a rule every durable `execution` provider keeps: its `git` asks
   `proposals.remote()` for where proposals go and its `authorization()` from trusted code, sends it
   only to that remote, and the credential appears nowhere the agent can read (variables, command output, the workspace's files, `.git/config`

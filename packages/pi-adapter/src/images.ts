@@ -1,8 +1,8 @@
 /**
  * The images one model request carries, bounded (README.md, "Images in a request"). pi-durable keeps every image a
- * tool returned or a message carried in the conversation, and sends all of them with every request; nothing in
- * pi 1.6 reads a model's `inputLimits` (`maxRequestBytes`, `images.maxPerRequest`), and compaction counts an image
- * as ~1,200 tokens whatever its bytes. A thread that read 178 rendered frames sent 27 MB a request and ran its
+ * tool returned or a message carried in the active context. Pi does not enforce a request-wide image budget from
+ * `inputLimits` (`maxRequestBytes`, `images.maxPerRequest`), and compaction counts an image
+ * as ~1,372 tokens whatever its bytes. A thread that read 178 rendered frames sent 27 MB a request and ran its
  * Durable Object (128 MB) out of memory on every turn.
  *
  * The runtime selects `imagesExtension` in every conversation, after the agent's own extensions: its

@@ -5,7 +5,7 @@
  *
  * What pi-durable's environment asks beyond files and a shell:
  * - `FileSystem` has a `readonly id` (equal ids see the same files at the same paths: `edit` and
- *   `write` serialize changes to one file by `id` and path), and `truncateFile` and `flushFile`;
+ *   `write` serialize changes to one file by `id` and path), and `truncateFile`, `flushFile` and `flushDir`;
  * - `FileSystem` opens positional readers (`openBinaryReader`, whose `scanLines` the `read` tool uses),
  *   paged directory readers (`openDirReader`), and watches (`watch`, or `not_supported`);
  * - `Shell.exec` takes a shell string or an argv array (run without a shell), streams every raw chunk

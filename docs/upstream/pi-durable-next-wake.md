@@ -4,7 +4,10 @@ Status: **shipped** in pi-durable 1.4.0, not sent by pikit: sleeps are durable (
 a task `sleeping` until a time in `inspect()`), `Harness.wake()` reports when the Session next needs a
 process, and `HarnessOptions.onWake` replaces the sleep timer with the host's own wakeup (option A
 below, and `onScheduled(at)` as `onWake`). #10325, #10857 and #10535 were closed completed
-(2026-10-30). What pikit removed is in README.md, proposal 1. Kept as the record of what was asked.
+(2026-10-30). Re-checked [the host wakeup API in 1.10.0](https://github.com/earendil-works/pi/blob/v1.10.0/packages/durable/src/harness/types.ts#L867-L875)
+(2026-12-12). [#12939](https://github.com/earendil-works/pi/issues/12939) (auto-closed `not planned`)
+reports a missed wakeup on the built-in timer path **without** `onWake`, not the host alarm path.
+What pikit removed is in README.md, proposal 1. Kept as the record of what was asked.
 From pikit, which runs one Harness per Cloudflare Durable Object. It was not sent as its own issue:
 the same gap was open as [#10325](https://github.com/earendil-works/pi/issues/10325) (opened by
 another Durable Object user) and [#10857](https://github.com/earendil-works/pi/issues/10857) (another

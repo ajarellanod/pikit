@@ -268,7 +268,7 @@ export const CAPABILITIES: Catalogue = {
     mode: "single",
     definedIn: "@pikit/pi-adapter",
     stability: "experimental",
-    summary: "pi-durable's ExecutionEnv: the filesystem the agent's file tools work on.",
+    summary: "pi-durable's ExecutionEnv: the agent's filesystem, including flushFile for content and flushDir for directory entries.",
   },
   "execution.shell": {
     mode: "single",
