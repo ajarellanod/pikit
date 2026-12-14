@@ -2,9 +2,11 @@
 import { blobKeyProblem, isJsonObject, mediaTypeOf, type JsonValue, type SqlDatabase, type SqlStatements } from "@pikit/contracts";
 import { validSource } from "./editor.ts";
 import type { Action, Artifact, ArtifactFile, Identity, Manifest, Result, Role } from "./types.ts";
+import { readHistory } from "./history.ts";
 
 const ITEMS = "artifacts_sql_items";
 const VERSIONS = "artifacts_sql_versions";
+const HISTORY = "artifacts_sql_history";
 const FILES = "artifacts_sql_files";
 const SOURCES = "artifacts_sql_sources";
 const READERS = "artifacts_sql_readers";
@@ -18,6 +20,8 @@ const schema = [
   `CREATE TABLE IF NOT EXISTS ${VERSIONS} (id TEXT NOT NULL, version INTEGER NOT NULL, title TEXT NOT NULL,
     kind TEXT NOT NULL, entry TEXT NOT NULL, PRIMARY KEY (id, version))`,
   `CREATE TABLE IF NOT EXISTS ${SOURCES} (id TEXT NOT NULL, version INTEGER NOT NULL, source TEXT NOT NULL, PRIMARY KEY (id, version))`,
+  `CREATE TABLE IF NOT EXISTS ${HISTORY} (id TEXT NOT NULL, version INTEGER NOT NULL, created_at BIGINT NOT NULL,
+    author TEXT NOT NULL, PRIMARY KEY (id, version))`,
   `CREATE TABLE IF NOT EXISTS ${FILES} (id TEXT NOT NULL, version INTEGER NOT NULL, position INTEGER NOT NULL,
     path TEXT NOT NULL, key TEXT NOT NULL, size BIGINT NOT NULL, type TEXT NOT NULL, PRIMARY KEY (id, version, path))`,
 ];
@@ -67,6 +71,7 @@ function complete(m: Manifest): boolean {
 async function append(tx: SqlStatements, id: string, n: number, m: Manifest, now: number, owner: string): Promise<void> {
   await tx.run(`INSERT INTO ${VERSIONS} (id, version, title, kind, entry) VALUES (?, ?, ?, ?, ?)`, [id, n, m.title, m.kind, m.entry]);
   if (m.source !== undefined) await tx.run(`INSERT INTO ${SOURCES} (id, version, source) VALUES (?, ?, ?)`, [id, n, JSON.stringify(m.source)]);
+  await tx.run(`INSERT INTO ${HISTORY} (id, version, created_at, author) VALUES (?, ?, ?, ?)`, [id, n, now, owner]);
   // Seven bindings per file, at most 100 per statement on a Durable Object.
   for (let i = 0; i < m.files.length; i += 14) {
     const batch = m.files.slice(i, i + 14);
@@ -170,6 +175,14 @@ async function resolve(tx: SqlStatements, a: Extract<Action, { op: "resolve" }>,
   return file ? { ok: true, file } : missing;
 }
 
+async function manifestOf(tx: SqlStatements, id: string, version: number, includeSource: boolean): Promise<Manifest | undefined> {
+  const [meta] = await tx.query<Omit<Manifest, "files" | "source">>(`SELECT title, kind, entry FROM ${VERSIONS} WHERE id = ? AND version = ?`, [id, version]);
+  if (!meta) return;
+  const files = await tx.query<ArtifactFile>(`SELECT path, key, size, type FROM ${FILES} WHERE id = ? AND version = ? ORDER BY position`, [id, version]);
+  const source = includeSource ? await sourceOf(tx, id, version) : undefined;
+  return { ...meta, files, ...(source !== undefined && { source }) };
+}
+
 async function execute(tx: SqlStatements, a: Action): Promise<Result> {
   const now = Date.now();
   if (!isJsonObject(a)) return invalid;
@@ -207,14 +220,28 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
   }
   if (a.op === "resolve" || a.op === "files") {
     if (!version(a.version)) return invalid;
-    // A new invitation must not unlock old content, even through an outstanding preview ticket.
+    // A reader's former head ticket must not grant access to private history.
     if (!artifact.owned && a.version !== artifact.version) return missing;
     if (a.op === "resolve") return resolve(tx, a, now);
-    const [meta] = await tx.query<Omit<Manifest, "files" | "source">>(`SELECT title, kind, entry FROM ${VERSIONS} WHERE id = ? AND version = ?`, [id, a.version]);
-    if (!meta) return missing;
-    const files = await tx.query<ArtifactFile>(`SELECT path, key, size, type FROM ${FILES} WHERE id = ? AND version = ? ORDER BY position`, [id, a.version]);
-    const source = artifact.owned ? await sourceOf(tx, id, a.version) : undefined;
-    return { ok: true, manifest: { ...meta, files, ...(source !== undefined && { source }) } };
+    const manifest = await manifestOf(tx, id, a.version, artifact.owned);
+    return manifest ? { ok: true, manifest } : missing;
+  }
+  if (a.op === "history" || a.op === "revision" || a.op === "restore") {
+    if (!artifact.owned) return forbidden;
+    if (a.op === "history") {
+      const { limit = 50 } = a;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100 || (a.before !== undefined && !version(a.before))) return invalid;
+      return readHistory(tx, artifact, a);
+    }
+    if (!version(a.version)) return invalid;
+    if (a.op === "revision") return readHistory(tx, artifact, a);
+    if (!version(a.expected) || !version(a.expected + 1)) return invalid;
+    if (artifact.version !== a.expected) return { ok: false, error: "conflict" };
+    if (a.version >= artifact.version) return invalid;
+    const manifest = await manifestOf(tx, id, a.version, true);
+    if (!manifest || !complete(manifest)) return missing;
+    await append(tx, id, a.expected + 1, manifest, now, a.who);
+    return { ok: true, restored: a.expected + 1 };
   }
   if (!artifact.owned && !(a.op === "revise" && artifact.role === "editor")) return forbidden;
   switch (a.op) {
@@ -256,7 +283,7 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
       await tx.run(`UPDATE ${ITEMS} SET host = NULL, token = NULL, pinned = NULL, expires_at = NULL, updated_at = ? WHERE id = ?`, [now, id]);
       break;
     case "remove":
-      for (const table of [SOURCES, FILES, VERSIONS, READERS, ITEMS]) await tx.run(`DELETE FROM ${table} WHERE id = ?`, [id]);
+      for (const table of [SOURCES, FILES, HISTORY, VERSIONS, READERS, ITEMS]) await tx.run(`DELETE FROM ${table} WHERE id = ?`, [id]);
       return { ok: true, removed: true };
     default:
       return invalid;

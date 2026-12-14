@@ -1,5 +1,5 @@
 import type { AppContext } from "@pikit/core";
-import type { ArtifactAction, ArtifactResult, Artifacts, BlobStore, Principals, ProjectStore } from "@pikit/contracts";
+import type { ArtifactAction, ArtifactInfo, ArtifactResult, Artifacts, BlobStore, Principals, ProjectStore } from "@pikit/contracts";
 import { saveStructured } from "./editor.ts";
 import type { Action, Result } from "./types.ts";
 import { encodePath, type Tickets } from "./tickets.ts";
@@ -63,8 +63,12 @@ export function createService(deps: {
     const limit = action.limit ?? 50;
     return { ok: true, artifacts, ...(result.artifacts.length === limit && { nextOffset: (action.offset ?? 0) + limit }) };
   }
+  async function preview(who: string, artifact: Pick<ArtifactInfo, "id" | "version" | "entry">, ctx: AppContext) {
+    const ticket = await deps.tickets().seal({ who, id: artifact.id, version: artifact.version }, ctx.clock.now());
+    return `https://${domains[0]}/a/v/${ticket}/${encodePath(artifact.entry)}`;
+  }
   const service: Artifacts = {
-    domains,
+    domains, preview,
     async run(action, ctx) {
       const { who } = action;
       if (!who.startsWith("web:") || who.length === 4 || "also" in action || "projects" in action) return { ok: false, error: "invalid" };
@@ -78,14 +82,14 @@ export function createService(deps: {
       const result = action.op === "create" || action.op === "update"
         ? await saveStructured(action, projects, ask, deps.blob(), ctx)
         : await ask({ ...action, projects }, ctx);
-      if (!result.ok || "removed" in result) return result;
+      if (!result.ok || "removed" in result || "history" in result || "restored" in result) return result;
+      if ("revision" in result && action.op === "revision") {
+        const { revision } = result;
+        return { ok: true, revision, preview: await preview(who, { id: action.id, ...revision }, ctx) };
+      }
       if (!("artifact" in result)) throw new Error("artifacts-sql: unexpected result");
       if (!result.artifact.owned) delete result.artifact.access;
       return result;
-    },
-    async preview(who, artifact, ctx) {
-      const ticket = await deps.tickets().seal({ who, id: artifact.id, version: artifact.version }, ctx.clock.now());
-      return `https://${domains[0]}/a/v/${ticket}/${encodePath(artifact.entry)}`;
     },
   };
   return { service, audience };
