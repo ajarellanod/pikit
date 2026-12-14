@@ -191,6 +191,7 @@ export interface ChatCommand {
 
 /** What the page needs before anyone signed in. */
 export interface ChatConfig {
+  artifacts?: true;
   /** The assistant's name, as the page titles itself. */
   name: string;
   /** `server` or `durable`: the image and file limits differ (`MAX_DURABLE_IMAGE_BYTES`, `MAX_DURABLE_FILES_BYTES`). */

@@ -14,8 +14,10 @@
 
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { LoaderGrid } from "@/components/bui/LoadingState";
+import { ArtifactScreen } from "@/components/chat/artifact-viewer";
 import { ErrorNote } from "@/components/pikit/error-note";
 import { setTarget } from "@/lib/activity";
+import { artifactIdOf, ARTIFACTS_PATH } from "@/lib/artifacts";
 import { signOut as endSession } from "@/lib/auth";
 import type { ChatConfig, ChatMe } from "@/lib/chat-api";
 import { get, onUnauthorized } from "@/lib/client";
@@ -26,6 +28,7 @@ import { ProjectsProvider } from "@/lib/projects";
 import { PROJECTS_PATH, projectRouteOf, screenKey, setPasswordOf, settingsSectionOf } from "@/lib/routes";
 import { type ChatSession, SessionContext } from "@/lib/session";
 import { onVisibleAgain } from "@/lib/visible";
+import { ArtifactsScreen } from "./screens/artifacts";
 import { ChatsScreen } from "./screens/chats";
 import { ConversationScreen } from "./screens/conversation";
 import { Layout } from "./screens/layout";
@@ -141,12 +144,15 @@ export function App() {
     },
   };
   const chatId = chatIdOf(route.path);
+  const artifact = config.artifacts === true ? artifactIdOf(route.path) : undefined;
   const project = config.projects === undefined ? undefined : projectRouteOf(route.path);
   const screen =
     chatId !== undefined ? (
       <ConversationScreen key={chatId} chatId={chatId} />
     ) : route.path === "/" || SIGNED_OUT.has(route.path) || settingsSectionOf(route.path) !== undefined ? (
       <NewChatScreen agent={route.query.get("agent") ?? undefined} project={route.query.get("project") ?? undefined} />
+    ) : config.artifacts === true && route.path === ARTIFACTS_PATH ? (
+      <ArtifactsScreen />
     ) : route.path === "/chats" ? (
       <ChatsScreen key="all" />
     ) : route.path === PROJECTS_PATH && config.projects !== undefined ? (
@@ -163,19 +169,23 @@ export function App() {
     <SessionContext.Provider value={session}>
       <ConversationsProvider key={me.user.id} userId={me.user.id}>
         <ProjectsProvider key={me.user.id} enabled={config.projects !== undefined}>
-          <Layout route={route}>
-            {landing !== undefined && (
-              <div className="flex items-start gap-2 border-b border-line px-3 py-2">
-                <div className="min-w-0 flex-1">
-                  <ErrorNote error={{ message: landing }} title="That did not work" />
+          {artifact !== undefined ? (
+            <ArtifactScreen key={artifact} id={artifact} />
+          ) : (
+            <Layout route={route}>
+              {landing !== undefined && (
+                <div className="flex items-start gap-2 border-b border-line px-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    <ErrorNote error={{ message: landing }} title="That did not work" />
+                  </div>
+                  <button type="button" onClick={() => setLanding(undefined)} className="mt-1 rounded-[6px] px-2 py-1 text-[12.5px] font-medium text-ink-2 hover:bg-hover">
+                    Dismiss
+                  </button>
                 </div>
-                <button type="button" onClick={() => setLanding(undefined)} className="mt-1 rounded-[6px] px-2 py-1 text-[12.5px] font-medium text-ink-2 hover:bg-hover">
-                  Dismiss
-                </button>
-              </div>
-            )}
-            {screen}
-          </Layout>
+              )}
+              {screen}
+            </Layout>
+          )}
         </ProjectsProvider>
       </ConversationsProvider>
     </SessionContext.Provider>

@@ -23,17 +23,19 @@
  * Archived, Context and menu), and beside the window a panel a page may fill (`SidePanel`: the Context).
  */
 
-import { Archive, ChatBubble, EditPencil, EyeClosed, Folder, LogOut, Plus, Settings, Trash, Undo, User } from "iconoir-react";
+import { Archive, ChatBubble, EditPencil, EyeClosed, Folder, LogOut, Plus, Settings, Trash, Undo, User, ViewGrid } from "iconoir-react";
 import { createContext, Fragment, type ReactNode, useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import type { ActionsMenuItem } from "@/components/bui/ActionsMenu";
 import SidebarNav, { MenuRow, MenuSeparator, type SidebarChat, type SidebarItem } from "@/components/bui/SidebarNav";
 import { ThemeToggle } from "@/components/bui/ThemeToggle";
 import { Button } from "@/components/bui/Button";
+import { ArtifactPanel } from "@/components/chat/artifact-viewer";
 import { ConfirmDialog, Dialog, RenameDialog } from "@/components/chat/dialog";
 import { FormNote, TextField } from "@/components/chat/field";
 import { ErrorNote } from "@/components/pikit/error-note";
 import { TabBar } from "@/components/pikit/tab-bar";
+import { ARTIFACTS_PATH, linkedArtifact } from "@/lib/artifacts";
 import { type ChatConversation, type ChatProject, memberKey, PROJECT_DESCRIPTION_MAX, PROJECT_NAME_MAX, TITLE_MAX } from "@/lib/chat-api";
 import { request } from "@/lib/client";
 import { projectApi } from "@/lib/project";
@@ -41,7 +43,7 @@ import { useConversations } from "@/lib/conversations";
 import { asError } from "@/lib/errors";
 import { chatIdOf, chatPath, go } from "@/lib/location";
 import { useProjects } from "@/lib/projects";
-import { newChatPath, PROJECTS_PATH, projectIdOf, projectPath, type Route, settingsSectionOf } from "@/lib/routes";
+import { newChatPath, PROJECTS_PATH, projectIdOf, projectPath, type Route, screenKey, settingsSectionOf } from "@/lib/routes";
 import { useSession } from "@/lib/session";
 import { AssistantBadge } from "./auth-card";
 import { TextArea } from "./project/parts";
@@ -155,6 +157,9 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
   const [draft, setDraft] = useState(0);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const [side, setSide] = useState<HTMLDivElement | null>(null);
+  const [artifact, setArtifact] = useState<string>();
+  const routeKey = screenKey(route);
+  useEffect(() => setArtifact(undefined), [routeKey]);
   const openId = chatIdOf(route.path);
   const newChat = useCallback((options: NewChatOptions = {}) => {
     setDraft((n) => n + 1);
@@ -248,6 +253,9 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
   const items: SidebarItem[] = [
     { key: "new", label: "New chat", icon: <Plus />, active: route.path === "/" && shownProject === undefined, href: href("/"), onSelect: () => newChat() },
     { key: "chats", label: "Conversations", icon: <ChatBubble />, active: route.path === "/chats", href: href("/chats"), onSelect: () => go("/chats") },
+    ...(config.artifacts === true
+      ? [{ key: "artifacts", label: "Artifacts", icon: <ViewGrid />, active: route.path === ARTIFACTS_PATH, href: href(ARTIFACTS_PATH), onSelect: () => go(ARTIFACTS_PATH) }]
+      : []),
     ...(projects.enabled
       ? [
           {
@@ -317,7 +325,19 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
         />
 
         <div className="flex min-w-0 flex-1 gap-2.5">
-          <section className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-window border border-line bg-page">
+          <section
+            className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-window border border-line bg-page"
+            onClick={(event) => {
+              // Transcript links normally open a new tab. Keep that behavior for modified clicks.
+              if (!config.artifacts || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>(".chat a[href]") : null;
+              if (!link) return;
+              const id = linkedArtifact(link.href, window.location.origin);
+              if (id === undefined) return;
+              event.preventDefault();
+              setArtifact(id);
+            }}
+          >
             {problem !== undefined && (
               <div className="border-b border-line px-3 py-2">
                 <ErrorNote error={problem.error} title={problem.title} />
@@ -329,7 +349,8 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
               <Fragment key={route.path === "/" ? `new-${draft}-${route.query.get("agent") ?? ""}-${shownProject ?? ""}` : "page"}>{children}</Fragment>
             </div>
           </section>
-          <div ref={setSide} className="contents" />
+          <div ref={setSide} className={artifact === undefined ? "contents" : "hidden"} />
+          {artifact !== undefined && <ArtifactPanel id={artifact} close={() => setArtifact(undefined)} />}
         </div>
       </main>
 
