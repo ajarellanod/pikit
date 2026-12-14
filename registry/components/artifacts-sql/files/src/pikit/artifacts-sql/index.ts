@@ -8,6 +8,7 @@ import { type Ask, createService } from "./service.ts";
 import { createArtifactStore } from "./store.ts";
 import { createTickets, type Tickets } from "./tickets.ts";
 import type { Action, Result } from "./types.ts";
+import { createShareTool } from "./share-tool.ts";
 import { ArtifactSaveUncertain, createArtifactTool } from "./upload.ts";
 
 const KEY = "artifacts-sql:index";
@@ -31,12 +32,12 @@ function setupService(pikit: Pikit, config: Static<typeof Config>) {
   const ask: Ask = async (action, ctx) => await mailbox.get().call(KEY, CALL, action as unknown as JsonValue, ctx) as unknown as Result;
   const blob = () => blobs.get().namespace("artifacts-sql");
   const common = { ask, domains, blob, tickets: () => tickets };
-  const { service, audience } = createService({ ...common, projects: () => projects.get(), principals: () => principals.get() });
+  const { service, audience, membership } = createService({ ...common, projects: () => projects.get(), principals: () => principals.get() });
   service.guests = guestClient(async (action, ctx) => await mailbox.get().call(KEY, GUEST, action, ctx) as GuestAnswer, common.tickets, domains[0]!);
   pikit.provide("artifacts", service);
   pikit.provideKeyed("http.route", "GET /artifact-content/*", contentRoute({ ...common, audience }));
   return {
-    ask, audience, blob, service, origin: () => origin, principals: () => principals.get(),
+    ask, audience, membership, blob, service, origin: () => origin, principals: () => principals.get(), projects: () => projects.get(),
     async start() {
       const app = new URL((await secrets.get().get(config.publicUrlKey)) || "http://localhost:8787");
       if (app.protocol !== "https:" && !(app.protocol === "http:" && ["localhost", "127.0.0.1"].includes(app.hostname))) throw new Error("artifacts-sql: invalid application origin");
@@ -62,7 +63,7 @@ export default defineComponent({
   name: "artifacts-sql",
   config: Config,
   setup(pikit, config) {
-    const { start, ask, audience, blob, origin, principals, service } = setupService(pikit, config);
+    const { start, ask, audience, membership, blob, origin, principals, projects, service } = setupService(pikit, config);
     const email = pikit.useOptional("email.send");
     const sql = pikit.use("storage.sql");
     const inbox = pikit.use("actor.inbox");
@@ -70,10 +71,17 @@ export default defineComponent({
     pikit.useOptional("workspace");
     let app: AppContext;
     const within = (context: Context) => app.derive(() => context);
-    const edit = createEditorTool({ service, origin, within, principals });
-    pikit.provideKeyed("agent.tool", "artifact_edit", { ...edit, replay: "unsafe", summary: "Creates, reads and revises private documents in Markdown" });
+    // Internal and trusted: the project an artifact is shared with, for a project conversation's check only.
+    async function projectOf(id: string, ctx: AppContext) {
+      const result = await ask({ op: "project", id }, ctx);
+      return result.ok && "project" in result ? result.project : undefined;
+    }
+    const edit = createEditorTool({ service, origin, within, principals, projects, projectOf });
+    pikit.provideKeyed("agent.tool", "artifact_edit", { ...edit, replay: "unsafe", summary: "Creates, reads and revises documents in Markdown, private or in a project" });
+    const share = createShareTool({ service, origin, within, principals, projects });
+    pikit.provideKeyed("agent.tool", "artifact_share", { ...share, replay: "unsafe", summary: "Shares an owned artifact with people by email or with the conversation's project" });
     const save = createArtifactTool({
-      blob, origin, within, principals,
+      blob, origin, within, principals, projects, membership,
       // upload.ts resolves the caller and, for a revision, rechecks project membership after staging.
       audience,
       async save(action: Action, ctx) {
@@ -85,7 +93,7 @@ export default defineComponent({
         return { id: result.artifact.id, version: result.artifact.version };
       },
     });
-    pikit.provideKeyed("agent.tool", "artifact_save", { ...save, replay: "unsafe", summary: "Saves a workspace directory as a private HTML artifact or gallery" });
+    pikit.provideKeyed("agent.tool", "artifact_save", { ...save, replay: "unsafe", summary: "Saves a workspace directory as an HTML artifact or gallery, private or in a project" });
     return {
       async start(ctx) {
         await start();

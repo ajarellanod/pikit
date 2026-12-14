@@ -1,4 +1,4 @@
-import type { BlobStore, Principals } from "@pikit/contracts";
+import type { BlobStore, Principals, ProjectStore } from "@pikit/contracts";
 import type { AppContext, Context } from "@pikit/core";
 import { type BinaryReader, type ExecutionEnv, getOrThrow } from "@pikit/pi-adapter/execution";
 import { defineTool } from "@pikit/pi-adapter/tools";
@@ -119,18 +119,22 @@ export function createArtifactTool(deps: {
   within(context: Context): AppContext;
   /** The optional `principals` directory: maps a non-web sender to their web account. */
   principals?: (() => Principals | undefined) | undefined;
+  /** The optional `projects` store: the project a conversation is in. */
+  projects?: (() => ProjectStore | undefined) | undefined;
   audience(who: string, id: string, ctx: AppContext): Promise<string[]>;
+  /** `[project]` while `who` is a current member of it, else `[]`: the store refuses a project create without it. */
+  membership(who: string, project: string, ctx: AppContext): Promise<string[]>;
   save(action: ArtifactUpload, context: AppContext): Promise<{ id: string; version: number }>;
 }) {
   return defineTool({
     name: "artifact_save",
-    description: "Save a dedicated workspace directory as an HTML artifact or gallery private to the person you act for, and return its Neural Chat or dashboard link. Never publishes. Include only intended assets, never secrets. Hidden files and directories are skipped; symlinks are refused. Up to 3000 files and 500 MiB total. To revise, supply both id and current version.",
+    description: "Save a dedicated workspace directory as an HTML artifact or gallery and return its Neural Chat or dashboard link. A new artifact is private to the person you act for or, in a project's conversation, shared with the project's members (they can edit); someone who lacks access can request it from the link. Never publishes. Include only intended assets, never secrets. Hidden files and directories are skipped; symlinks are refused. Up to 3000 files and 500 MiB total. To revise, supply both id and current version.",
     parameters,
     replay: "unsafe",
     async execute(args, api, context) {
       const ctx = deps.within(context);
-      const caller = await artifactCaller(ctx, "artifact_save", deps.principals);
-      const { who } = caller;
+      const caller = await artifactCaller(ctx, "artifact_save", deps.principals, deps.projects);
+      const { who, assistant, project } = caller;
       const { env } = api;
       if (!env) throw new Error("artifact_save needs a workspace");
       const { id, version, kind = "html" } = args;
@@ -166,11 +170,16 @@ export function createArtifactTool(deps: {
           }
         }
         const manifest = { title, kind, entry, files };
-        const action: ArtifactUpload = id === undefined ? { op: "create", ...caller, manifest } : {
+        // A project's conversation: shared with its members from the first version, only while the caller is one.
+        const action: ArtifactUpload = id === undefined ? {
+          op: "create", who, ...(assistant && { assistant }), manifest,
+          ...(project && { project, projects: await deps.membership(who, project, ctx) }),
+        } : {
           op: "revise", who, id, expected: version!, manifest, projects: await deps.audience(who, id, ctx),
         };
         // Staging and project membership checks take time. Never commit for a different or mixed sender.
-        if ((await artifactCaller(ctx, "artifact_save", deps.principals)).who !== who) throw new Error("artifact_save: sender changed");
+        const again = await artifactCaller(ctx, "artifact_save", deps.principals, deps.projects);
+        if (again.who !== who || again.project !== project) throw new Error("artifact_save: sender changed");
         ctx.abortSignal?.throwIfAborted();
         saved = await deps.save(action, ctx);
       } catch (error) {
