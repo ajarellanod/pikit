@@ -9,6 +9,16 @@ import { API, bodyOf, checked, json, pageOf, Refused, userRoutes } from "./route
 const ROOT = `${API}/artifacts`;
 const BODY = 32 * 1024;
 const DAY = 86_400_000;
+const EDIT_BODY = 260 * 1024;
+const Kind = Type.Union([Type.Literal("document"), Type.Literal("design")]);
+const Editable = {
+  kind: Kind,
+  title: Type.String({ minLength: 1, maxLength: 256 }),
+  // The provider validates every block or element before storing anything.
+  source: Type.Object({ kind: Kind }),
+};
+const Create = Type.Object(Editable, { additionalProperties: false });
+const Update = Type.Object({ ...Editable, expected: Type.Integer({ minimum: 1, maximum: 2_147_483_646 }) }, { additionalProperties: false });
 const AccessBody = Type.Object(
   {
     emails: Type.Optional(Type.Array(Type.String({ minLength: 3, maxLength: 254, pattern: "^\\s*[^\\s@]+@[^\\s@]+\\s*$" }), { maxItems: 64 })),
@@ -84,6 +94,29 @@ export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accou
     if (service === undefined) throw new Refused(404, "not_found", "artifacts are not available here");
     return { service, who: `web:${userId}` };
   };
+
+  user(`POST ${ROOT}`, async (request, ctx, me) => {
+    const { service, who } = forUser(me.id);
+    const { title, kind, source } = checked(Create, await bodyOf(request, EDIT_BODY));
+    const result = await run(service, { op: "create", who, title, kind, source }, ctx);
+    if (!("artifact" in result)) throw new Error("artifacts: expected a new artifact");
+    return json(201, { artifact: shown(result.artifact) });
+  });
+
+  user(`GET ${ROOT}/:id/source`, async (request, ctx, me) => {
+    const { service, who } = forUser(me.id);
+    const result = await run(service, { op: "source", who, id: idOf(request) }, ctx);
+    if (!("artifact" in result) || result.source === undefined) throw new Error("artifacts: expected a source");
+    return json(200, { artifact: shown(result.artifact), source: result.source });
+  });
+
+  user(`POST ${ROOT}/:id/source`, async (request, ctx, me) => {
+    const { service, who } = forUser(me.id);
+    const { title, kind, source, expected } = checked(Update, await bodyOf(request, EDIT_BODY));
+    const result = await run(service, { op: "update", who, id: idOf(request), expected, title, kind, source }, ctx);
+    if (!("artifact" in result)) throw new Error("artifacts: expected a revision");
+    return json(200, { artifact: shown(result.artifact) });
+  });
 
   user(`GET ${ROOT}`, async (request, ctx, me) => {
     const { service, who } = forUser(me.id);
