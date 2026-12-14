@@ -6,6 +6,7 @@ import type { Action, Artifact, ArtifactFile, Identity, Manifest, Result, Role }
 import { readHistory } from "./history.ts";
 import { inventory, validFilter } from "./inventory.ts";
 import { isOperator } from "./types.ts";
+import { recordSummary, SUMMARIES, summarySchema, validQuery, visible } from "./list-query.ts";
 
 import { COMMENTS, commentSchema, handleComments, isCommentAction } from "./comments.ts";
 import { GUESTS, guestSchema } from "./guests.ts";
@@ -20,6 +21,7 @@ const CREATORS = "artifacts_sql_creators";
 const schema = [
   `CREATE TABLE IF NOT EXISTS ${CREATORS} (id TEXT PRIMARY KEY, assistant TEXT NOT NULL)`,
   commentSchema,
+  summarySchema,
   ...guestSchema,
   `CREATE TABLE IF NOT EXISTS ${ITEMS} (id TEXT PRIMARY KEY, owner TEXT NOT NULL, version INTEGER NOT NULL,
     created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, project TEXT, host TEXT, token TEXT UNIQUE, pinned INTEGER, expires_at BIGINT)`,
@@ -113,73 +115,6 @@ async function sourceOf(tx: SqlStatements, id: string, version: number): Promise
   return isDocumentV1(source) ? toDocumentV2(source) as unknown as JsonValue : source;
 }
 
-type Head = Omit<Manifest, "files" | "source"> & {
-  id: string; owner: string; version: number; created_at: number; updated_at: number; project: string | null;
-  project_role: Role;
-  host: string | null; token: string | null; pinned: number | null; expires_at: number | null;
-};
-const marks = (values: string[]) => values.map(() => "?").join(",");
-
-/** The same exact-match predicate for one id and a page. Filter before LIMIT, not after it. */
-async function visible(tx: SqlStatements, caller: Identity, now: number, id?: string, limit = 1, offset = 0): Promise<Artifact[]> {
-  // Only targeted operator reads can bypass grants. The inventory has no sharing tokens or source.
-  const operator = id !== undefined && isOperator(caller.who);
-  const people = [caller.who, ...(caller.also ?? [])];
-  const projects = caller.projects ?? [];
-  // With more projects than fit alongside the principals in 100 bindings, check membership
-  // on bounded pages of candidates, counting only accessible rows towards the requested page.
-  const many = projects.length > 64;
-  const membership = many ? "OR a.project IS NOT NULL" : projects.length ? `OR a.project IN (${marks(projects)})` : "";
-  const params = [operator ? 1 : 0, ...people, ...people, ...(many ? [] : projects)];
-  if (id !== undefined) params.push(id);
-  const rows: Head[] = [];
-  let skip = many ? offset : 0;
-  const size = many ? 100 : limit;
-  for (let start = many ? 0 : offset; rows.length < limit; start += size) {
-    const batch = await tx.query<Head>(
-      `SELECT a.*, v.title, v.kind, v.entry FROM ${ITEMS} a JOIN ${VERSIONS} v ON v.id = a.id AND v.version = a.version
-       WHERE (? = 1 OR a.owner IN (${marks(people)}) OR a.id IN (SELECT id FROM ${READERS} WHERE principal IN (${marks(people)}))
-         ${membership}) ${id !== undefined ? "AND a.id = ?" : ""}
-       ORDER BY a.updated_at DESC, a.id LIMIT ? OFFSET ?`, [...params, size, start],
-    );
-    for (const row of batch) {
-      if (many && row.project !== null && !people.includes(row.owner) && !projects.includes(row.project)) continue;
-      if (skip > 0) skip--;
-      else rows.push(row);
-      if (rows.length === limit) break;
-    }
-    if (batch.length < size) break;
-  }
-  const namedIds = rows.filter((r) => r.project === null).map((r) => r.id);
-  const readers = namedIds.length ? await tx.query<{ id: string; principal: string; role: Role }>(
-    `SELECT id, principal, role FROM ${READERS} WHERE id IN (${marks(namedIds)}) ORDER BY principal`, namedIds,
-  ) : [];
-  return rows.map((r) => {
-    const { id, title, entry, kind, version, created_at: createdAt, updated_at: updatedAt } = r;
-    const item: Artifact = { id, title, entry, kind, version, createdAt, updatedAt, owned: people.includes(r.owner) };
-    const grants = readers.filter((row) => row.id === id);
-    if (r.project !== null) item.access = { project: r.project };
-    if (operator) item.operator = true;
-    if (!item.owned && !operator) {
-      if (r.project !== null) item.role = r.project_role;
-      else {
-        const roles = grants.filter((grant) => people.includes(grant.principal)).map((grant) => grant.role);
-        item.role = roles.includes("editor") ? "editor" : roles.includes("commenter") ? "commenter" : "viewer";
-      }
-    } else {
-      if (item.access) item.access.projectRole = r.project_role;
-      else item.access = grants.length ? {
-        readers: grants.map((grant) => grant.principal),
-        readerRoles: Object.fromEntries(grants.map(({ principal, role }) => [principal, role])),
-      } : {};
-      if (r.host && r.token && r.pinned && (r.expires_at === null || r.expires_at > now)) {
-        item.publication = { host: r.host, token: r.token, version: r.pinned, ...(r.expires_at !== null && { expiresAt: r.expires_at }) };
-      }
-    }
-    return item;
-  });
-}
-
 async function resolve(tx: SqlStatements, a: Extract<Action, { op: "resolve" }>, now: number): Promise<Result> {
   if (a.path !== undefined && a.path !== "" && !path(a.path)) return invalid;
   const requested = a.path || null;
@@ -223,6 +158,11 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
     return row?.project ? { ok: true, project: row.project } : { ok: true };
   }
   if (a.op === "resolve" && ("host" in a || "guest" in a)) return resolve(tx, a, now);
+  if (a.op === "count") {
+    if (!text(a.id) || !version(a.version) || !Number.isSafeInteger(a.updatedAt) || !Number.isSafeInteger(a.count) || a.count < -1 || a.count > 500) return invalid;
+    await recordSummary(tx, a.id, a.version, a.updatedAt, null, a.count);
+    return { ok: true };
+  }
   if (!text(a.who) || (a.also !== undefined && !ids(a.also, 15)) || (a.projects !== undefined && !ids(a.projects, 500))) return invalid;
   if (a.op === "inventory") {
     if (!isOperator(a.who)) return forbidden;
@@ -230,8 +170,8 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
   }
   if (a.op === "list") {
     const { limit = 50, offset = 0 } = a;
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0) return invalid;
-    return { ok: true, artifacts: await visible(tx, a, now, undefined, limit, offset) };
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0 || !validQuery(a)) return invalid;
+    return { ok: true, artifacts: await visible(tx, a, now, undefined, limit, offset, a) };
   }
   const id = a.op === "create" ? random() : a.id;
   if (!text(id)) return invalid;
@@ -249,6 +189,8 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
   const [artifact] = await visible(tx, a, now, id);
   if (!artifact) return missing;
   const manager = artifact.owned || artifact.operator === true;
+  // Editors and commenters may read history and older revisions; viewers only the head.
+  const historian = manager || artifact.role === "editor" || artifact.role === "commenter";
   if (isCommentAction(a)) return handleComments(tx, artifact, a, now);
   if (a.op === "get") return { ok: true, artifact };
   if (a.op === "source") {
@@ -259,20 +201,27 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
   if (a.op === "resolve" || a.op === "files") {
     if (!version(a.version)) return invalid;
     // A reader's former head ticket must not grant access to private history.
-    if (!manager && a.version !== artifact.version) return missing;
+    if (!historian && a.version !== artifact.version) return missing;
     if (a.op === "resolve") return resolve(tx, a, now);
     const manifest = await manifestOf(tx, id, a.version, manager);
     return manifest ? { ok: true, manifest } : missing;
   }
   if (a.op === "history" || a.op === "revision" || a.op === "restore") {
-    if (!manager) return forbidden;
+    if (!historian || (a.op === "restore" && !manager)) return forbidden;
+    // Principals of other authors stay with owners and operators.
+    const anonymous = (result: Result): Result => {
+      if (manager) return result;
+      if ("history" in result) for (const each of result.history) delete each.author;
+      if ("revision" in result) delete result.revision.author;
+      return result;
+    };
     if (a.op === "history") {
       const { limit = 50 } = a;
       if (!Number.isInteger(limit) || limit < 1 || limit > 100 || (a.before !== undefined && !version(a.before))) return invalid;
-      return readHistory(tx, artifact, a);
+      return anonymous(await readHistory(tx, artifact, a));
     }
     if (!version(a.version)) return invalid;
-    if (a.op === "revision") return readHistory(tx, artifact, a);
+    if (a.op === "revision") return anonymous(await readHistory(tx, artifact, a));
     if (!version(a.expected) || !version(a.expected + 1)) return invalid;
     if (artifact.version !== a.expected) return { ok: false, error: "conflict" };
     if (a.version >= artifact.version) return invalid;
@@ -297,7 +246,7 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
           Object.entries(readerRoles).some(([person, role]) => !readers.includes(person) || !isRole(role)))) return invalid;
       if (projectRole !== undefined && (project === undefined || !isRole(projectRole))) return invalid;
       if (project !== undefined) {
-        if (!text(project) || a.access.readers !== undefined) return invalid;
+        if (!text(project)) return invalid;
         if (!a.projects?.includes(project)) return forbidden;
       }
       await tx.run(`DELETE FROM ${READERS} WHERE id = ?`, [id]);
@@ -322,7 +271,7 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
       break;
     case "remove":
       if (!artifact.owned || artifact.operator) return forbidden;
-      for (const table of [CREATORS, COMMENTS, SOURCES, FILES, HISTORY, VERSIONS, READERS, ITEMS]) await tx.run(`DELETE FROM ${table} WHERE id = ?`, [id]);
+      for (const table of [CREATORS, COMMENTS, SUMMARIES, SOURCES, FILES, HISTORY, VERSIONS, READERS, ITEMS]) await tx.run(`DELETE FROM ${table} WHERE id = ?`, [id]);
       return { ok: true, removed: true };
     default:
       return invalid;

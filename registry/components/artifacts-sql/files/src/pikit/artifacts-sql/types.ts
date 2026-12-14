@@ -8,7 +8,7 @@ export const isOperator = (who: string): boolean => who.startsWith("dashboard:")
 export type Identity = { who: string; also?: string[]; projects?: string[] };
 export type ArtifactFile = { path: string; key: string; size: number; type: string };
 export type Manifest = { title: string; kind: ArtifactInfo["kind"]; entry: string; files: ArtifactFile[]; source?: JsonValue };
-/** Replace the whole audience. {} means private; readers and project are mutually exclusive. */
+/** Replace the whole audience. {} means private; named readers and one project may be combined. */
 export type Access = NonNullable<ArtifactInfo["access"]>;
 export type Role = NonNullable<ArtifactInfo["role"]>;
 /** expiresAt and other timestamps are epoch milliseconds. */
@@ -26,6 +26,15 @@ export type Artifact = Omit<Manifest, "files" | "source"> & {
   publication?: Publication;
   /** Set by the service on a gallery's get, never stored. */
   items?: NonNullable<ArtifactInfo["items"]>;
+  /** Library pages only (list-query.ts): a document's text excerpt, a gallery's item count. */
+  excerpt?: string;
+  count?: number;
+  /** The head has a bundle-root thumbnail. */
+  thumbnail?: true;
+  /** Internal, stripped by the service: the caller's named grant, kept when a project recheck fails;
+   * a gallery whose `artifact.json` count the service must read and record. */
+  direct?: Role;
+  uncounted?: true;
 };
 
 export type Revision = Pick<Artifact, "version" | "title" | "entry" | "kind"> & { createdAt: number | null; author?: string };
@@ -38,7 +47,9 @@ export type Action =
   | (Identity & { op: "create"; manifest: Manifest; assistant?: string })
   | (Identity & { op: "revise"; id: string; expected: number; manifest: Manifest })
   | (Identity & { op: "get" | "source" | "unpublish" | "remove"; id: string })
-  | (Identity & { op: "list"; limit?: number; offset?: number })
+  | (Identity & Omit<Extract<ArtifactAction, { op: "list" }>, "who">)
+  // Internal, from the service after reading a gallery's artifact.json for this head; -1 means none.
+  | { op: "count"; id: string; version: number; updatedAt: number; count: number }
   | (Identity & { op: "access"; id: string; access: Access })
   | (Identity & { op: "publish"; id: string; host: string; version: number; expiresAt?: number; rotate?: boolean })
   | (Identity & { op: "history"; id: string; before?: number; limit?: number })

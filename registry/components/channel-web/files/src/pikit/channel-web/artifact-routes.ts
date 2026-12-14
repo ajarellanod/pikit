@@ -5,6 +5,7 @@ import type { ArtifactAction, ArtifactInfo, ArtifactResult, Artifacts } from "@p
 import Type from "typebox";
 import type { Accounts } from "./accounts/types.ts";
 import { provideArtifactComments } from "./artifact-comments.ts";
+import { provideArtifactDownloads } from "./artifact-downloads.ts";
 import { provideGuestRoutes } from "./artifact-guests.ts";
 import { API, bodyOf, checked, json, pageOf, Refused, userRoutes } from "./routes.ts";
 
@@ -52,6 +53,26 @@ function revisionOf({ version, createdAt, title, kind, entry, author }: Extract<
   return { version, createdAt, title, kind, entry, author };
 }
 
+const KINDS = ["html", "gallery", "document"] as const;
+const SORTS = ["updated", "created", "title"] as const;
+
+/** Library filters: `q` (title substring), `kind`, `owner=me|shared`, `sort=updated|created|title`. */
+function listQueryOf(request: Request) {
+  const params = new URL(request.url).searchParams;
+  const q = params.get("q")?.trim();
+  const kind = params.get("kind");
+  const owner = params.get("owner");
+  const sort = params.get("sort");
+  if ((q !== undefined && (q.length > 256 || /[\p{Cc}\p{Cs}]/u.test(q))) || (kind !== null && !(KINDS as readonly string[]).includes(kind)) ||
+      (owner !== null && owner !== "me" && owner !== "shared") || (sort !== null && !(SORTS as readonly string[]).includes(sort))) {
+    throw new Refused(400, "invalid_request", "q is at most 256 characters; kind html, gallery or document; owner me or shared; sort updated, created or title");
+  }
+  return {
+    ...(q && { q }), ...(kind !== null && { kind: kind as (typeof KINDS)[number] }),
+    ...(owner !== null && { owner: owner as "me" | "shared" }), ...(sort !== null && { sort: sort as (typeof SORTS)[number] }),
+  };
+}
+
 function idOf(request: Request): string {
   const id = new URL(request.url).pathname.split("/")[4] ?? "";
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Refused(404, "not_found", "no such artifact");
@@ -95,9 +116,12 @@ async function emailsOf(info: ArtifactInfo, accounts: Accounts, ctx: AppContext)
 }
 
 function shown(info: ArtifactInfo, readers?: Awaited<ReturnType<typeof emailsOf>>) {
-  const { id, title, kind, version, updatedAt, owned, access, publication, items } = info;
+  const { id, title, kind, version, updatedAt, owned, access, publication, items, excerpt, count, thumbnail } = info;
   // Gallery items come only with a detail read; they are inert data, paths within the revision.
-  const item = { id, title, kind, version, updatedAt, owner: owned, ...(items && { items }) };
+  const item = {
+    id, title, kind, version, updatedAt, owner: owned, ...(items && { items }),
+    ...(excerpt !== undefined && { excerpt }), ...(count !== undefined && { count }), ...(thumbnail && { thumbnail }),
+  };
   if (!owned) return { ...item, role: info.role };
   return {
     ...item,
@@ -141,6 +165,7 @@ export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accou
     return json(200, { artifact: shown(result.artifact) });
   });
   provideArtifactComments(user, { forUser, idOf, run });
+  provideArtifactDownloads(user, { forUser, idOf });
 
   user(`GET ${ROOT}`, async (request, ctx, me) => {
     const { service, who } = forUser(me.id);
@@ -148,7 +173,7 @@ export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accou
     const raw = new URL(request.url).searchParams.get("offset") ?? "0";
     const offset = Number(raw);
     if (!/^[0-9]+$/.test(raw) || !Number.isSafeInteger(offset + limit)) throw new Refused(400, "invalid_request", "offset is a non-negative integer");
-    const result = await run(service, { op: "list", who, limit, offset }, ctx);
+    const result = await run(service, { op: "list", who, limit, offset, ...listQueryOf(request) }, ctx);
     if (!("artifacts" in result)) throw new Error("artifacts: expected a list");
     // The service can filter stale project grants out of a full page.
     return json(200, { items: result.artifacts.map((item) => shown(item)), domains: service.domains, nextOffset: result.nextOffset });
@@ -191,7 +216,6 @@ export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accou
     const id = idOf(request);
     const { emails, project, readerRoles, projectRole } = checked(AccessBody, await bodyOf(request, BODY * 2));
     if (project === undefined && emails === undefined) throw new Refused(400, "invalid_request", "give a project or email addresses");
-    if (project !== undefined && emails?.length) throw new Refused(400, "invalid_request", "choose a project or email addresses, not both");
     const addresses = new Set((emails ?? []).map((each) => each.trim().toLowerCase()));
     if ((projectRole !== undefined && project === undefined) || (readerRoles !== undefined &&
         (!addresses.size || Object.keys(readerRoles).some((email) => !addresses.has(email))))) {
@@ -208,8 +232,11 @@ export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accou
       readers.push(reader);
       if (readerRoles?.[email]) roles[reader] = readerRoles[email];
     }
-    const access = project !== undefined ? { project, ...(projectRole && { projectRole }) }
-      : readers.length > 0 ? { readers, ...(readerRoles && { readerRoles: roles }) } : {};
+    // People and a project may share an artifact together; each keeps its own role.
+    const access = {
+      ...(project !== undefined && { project, ...(projectRole && { projectRole }) }),
+      ...(readers.length > 0 && { readers, ...(readerRoles && { readerRoles: roles }) }),
+    };
     await run(service, { op: "access", who, id, access }, ctx);
     return json(200, { ok: true });
   });

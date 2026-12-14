@@ -25,13 +25,20 @@ export type ArtifactInfo = {
   operator?: true;
   /** Authenticated non-owner's grant on the current revision. Editors may append with an expected version. */
   role?: ArtifactRole;
-  /** Owner or operator. Replace with named readers OR a project. Roles never grant access by themselves;
-   * readerRoles is keyed by granted principal, and omitted roles mean viewer. */
+  /** Owner or operator. Replace with named readers, a project, or both (a reader who leaves the project keeps
+   * their own grant). Roles never grant access by themselves; readerRoles is keyed by granted principal, and
+   * omitted roles mean viewer. A caller holding both grants gets the higher role. */
   access?: { readers?: string[]; readerRoles?: Record<string, ArtifactRole>; project?: string; projectRole?: ArtifactRole };
   publication?: { host: string; token: string; version: number; expiresAt?: number };
   /** Galleries only, on `get`: the validated `artifact.json` items of the current revision. Inert data;
    * `src` is a file path within that revision, never markup or a URL. */
   items?: ArtifactGalleryItem[];
+  /** `list` only. Documents: plain text from the head's start, at most about 160 characters. */
+  excerpt?: string;
+  /** `list` only. Galleries with a valid `artifact.json`: its item count. */
+  count?: number;
+  /** The head has `thumbnail.png|jpg|webp` (at most 512 KiB) at its bundle root; see `Artifacts.thumbnail`. */
+  thumbnail?: true;
 };
 
 export type ArtifactGalleryItem = { id: string; title: string; src: string; width?: number; height?: number; group?: string };
@@ -87,14 +94,17 @@ export type ArtifactAction = { who: string } & (
   | { op: "comment"; id: string; author: string; text: string; version: number; anchor?: ArtifactAnchor; threadId?: string }
   | { op: "resolveComment"; id: string; commentId: string; resolved: boolean }
   | { op: "deleteComment"; id: string; commentId: string }
-  | { op: "list"; limit?: number; offset?: number }
+  /** `q`: case-insensitive (ASCII) literal title substring. `owner`: `me` owned, `shared` shared with the caller.
+   * `sort`: `updated` (default) and `created` newest first, `title` A to Z. Filters apply before paging. */
+  | { op: "list"; limit?: number; offset?: number; q?: string; kind?: ArtifactInfo["kind"]; owner?: "me" | "shared"; sort?: "updated" | "created" | "title" }
   /** Only editors and owners may fetch the editable head. Source never enters the published bundle. */
   | { op: "source"; id: string }
   | ({ op: "create"; id?: never; assistant?: string } & Structured)
   /** Atomically append a rendered revision iff the head is still `expected` and the kind matches. */
   | ({ op: "update"; id: string; expected: number } & Structured)
   | { op: "get" | "unpublish" | "remove"; id: string }
-  /** Owner or operator. Newest first, `before` exclusive. `revision` includes a temporary private preview. */
+  /** Owner, operator, editor or commenter (read-only; viewers none). Newest first, `before` exclusive.
+   * `revision` includes a temporary private preview. Only owners and operators see `author`. */
   | { op: "history"; id: string; before?: number; limit?: number }
   | { op: "revision"; id: string; version: number }
   /** Owner or operator. Copy an older revision to expected + 1 without changing access or publication. */
@@ -138,7 +148,18 @@ export interface Artifacts {
   run(action: ArtifactAction, ctx: AppContext): Promise<ArtifactResult>;
   /** Short-lived bearer URL; only for the viewer, never a share link. Access checked again on every file. */
   preview(who: string, artifact: ArtifactInfo, ctx: AppContext): Promise<string>;
+  /** For an authenticated reader of the head: a ZIP of its files (stored, uncompressed), or a document as
+   * `md` (callers allowed its source: owner, operator, editor) or its rendered `html`. `version` other than
+   * the head: owner or operator only. Never a bearer URL; the channel serves it to its own session. */
+  download?(who: string, id: string, options: { version?: number; format?: "zip" | "md" | "html" }, ctx: AppContext): Promise<ArtifactFileResult>;
+  /** The head's bundle-root thumbnail, same access as a preview: image/png, image/jpeg or image/webp, at most 512 KiB. */
+  thumbnail?(who: string, id: string, ctx: AppContext): Promise<ArtifactFileResult>;
 }
+
+/** `filename` is plain ASCII, safe in a quoted header; `name` the readable (Unicode) one. The body is read once. */
+export type ArtifactFileResult =
+  | { ok: true; filename: string; name: string; type: string; size: number; body: ReadableStream<Uint8Array> }
+  | { ok: false; error: "invalid" | "not_found" | "forbidden" };
 
 declare module "@pikit/core" {
   interface AppCapabilities {

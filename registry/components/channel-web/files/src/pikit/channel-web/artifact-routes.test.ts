@@ -106,7 +106,7 @@ test("list and detail return only UI fields, with a viewer-bound preview and own
   expect(previews).toEqual([{ who: "web:ana", info }, { who: "web:ben", info: { ...info, owned: false } }]);
 });
 
-test("access replaces the audience atomically with verified web ids, one project or nobody", async () => {
+test("access replaces the audience atomically with verified web ids, a project, both, or nobody", async () => {
   const { send, calls } = await fixture();
   const change = (body: unknown) => send("/draft/access", "POST", body);
   const base = { op: "access", who: "web:ana", id: "draft" } as const;
@@ -114,6 +114,9 @@ test("access replaces the audience atomically with verified web ids, one project
   expect(calls.at(-1)).toEqual({ ...base, access: { readers: ["web:ben", "web:cy"] } });
   expect(await (await change({ project: "current" })).json()).toEqual({ ok: true });
   expect(calls.at(-1)).toEqual({ ...base, access: { project: "current" } });
+  const both = { emails: ["ben@example.com"], readerRoles: { "ben@example.com": "editor" }, project: "current", projectRole: "commenter" };
+  expect(await (await change(both)).json()).toEqual({ ok: true });
+  expect(calls.at(-1)).toEqual({ ...base, access: { project: "current", projectRole: "commenter", readers: ["web:ben"], readerRoles: { "web:ben": "editor" } } });
   expect((await change({ emails: [], project: "left" })).status).toBe(403);
   expect(await (await change({ emails: [] })).json()).toEqual({ ok: true });
   expect(calls.at(-1)).toEqual({ ...base, access: {} });
@@ -127,7 +130,7 @@ test("only owners may look up recipients; no partial grants, substring matches o
   for (const email of ["unverified@example.com", "banned@example.com", "en@example.com", "missing@example.com"]) {
     expect((await change({ emails: ["ben@example.com", email] })).status).toBe(400);
   }
-  for (const body of [{}, { emails: ["ben@example.com"], project: "both" }, { emails: [], who: "web:ana" }, { readers: ["web:ben"] }, { emails: "ben" }]) {
+  for (const body of [{}, { emails: ["ben@example.com"], projectRole: "editor" }, { emails: [], who: "web:ana" }, { readers: ["web:ben"] }, { emails: "ben" }]) {
     expect((await change(body)).status).toBe(400);
   }
   expect(calls.some((call) => call.op === "access")).toBe(false);

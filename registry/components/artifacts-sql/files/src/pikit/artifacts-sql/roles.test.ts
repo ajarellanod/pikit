@@ -57,7 +57,7 @@ test("v1 named and project grants upgrade to viewer in place; another cold start
   expect(await reopened({ op: "get", id: "a", who: owner })).toMatchObject({ artifact: { title: "A", publication: { token: "pin", version: 1 } } });
 });
 
-test("only the explicitly granted editor can append, once per version, never manage or read private history", async () => {
+test("only the explicitly granted editor can append, once per version, never manage; viewers never read history", async () => {
   const { item, run } = fixture();
   const { id } = await item({ op: "create", who: owner, manifest });
   const revise = { op: "revise", id, expected: 1, manifest } as const;
@@ -72,8 +72,21 @@ test("only the explicitly granted editor can append, once per version, never man
     expect(detail).toMatchObject({ owned: false, role });
     expect(detail.access).toBeUndefined();
     expect(await run({ op: "list", who })).toEqual({ ok: true, artifacts: [detail] });
-    expect(await run({ op: "resolve", who, id, version: 1 })).toEqual(missing);
-    expect(await run({ op: "files", who, id, version: 1 })).toEqual(missing);
+    // Editors and commenters read older revisions (without source); viewers only the head.
+    if (who === viewer) {
+      expect(await run({ op: "resolve", who, id, version: 1 })).toEqual(missing);
+      expect(await run({ op: "files", who, id, version: 1 })).toEqual(missing);
+      expect(await run({ op: "history", who, id })).toEqual(forbidden);
+      expect(await run({ op: "revision", who, id, version: 1 })).toEqual(forbidden);
+    } else {
+      expect(await run({ op: "resolve", who, id, version: 1 })).toMatchObject({ ok: true, file: { path: manifest.entry } });
+      expect(await run({ op: "files", who, id, version: 1 })).not.toHaveProperty("manifest.source");
+      const history = await run({ op: "history", who, id });
+      expect(history).toMatchObject({ ok: true, history: [{ version: 2 }, { version: 1 }] });
+      expect(JSON.stringify(history)).not.toContain(owner);
+      expect(await run({ op: "revision", who, id, version: 1 })).toMatchObject({ ok: true, revision: { version: 1 } });
+      expect(await run({ op: "restore", who, id, version: 1, expected: 2 })).toEqual(forbidden);
+    }
     if (who !== editor) expect(await run({ ...revise, who, expected: 2 })).toEqual(forbidden);
   }
   for (const action of [

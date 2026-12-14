@@ -5,6 +5,8 @@ import { isOperator, type Action, type Result } from "./types.ts";
 import { encodePath, type Tickets } from "./tickets.ts";
 
 import { isCommentAction } from "./comments.ts";
+import { createDownloads } from "./downloads.ts";
+import { createThumbnails } from "./thumbnails.ts";
 
 export type Ask = (action: Action, ctx: AppContext) => Promise<Result>;
 
@@ -90,9 +92,22 @@ export function createService(deps: {
       const project = item.access?.project;
       if (!item.owned && project) {
         if (!checked.has(project)) checked.set(project, await member(who, project, ctx));
-        if (!checked.get(project)) continue;
+        // A named grant survives leaving the project, with its own role only.
+        if (!checked.get(project)) {
+          if (!item.direct) continue;
+          item.role = item.direct;
+        }
         delete item.access;
       }
+      if (item.uncounted) {
+        // Once per head: read artifact.json as this reader would on `get`, then record the count.
+        const items = await itemsOf(who, project && checked.get(project) ? [project] : [], item, ctx);
+        const count = items?.length ?? -1;
+        if (count >= 0) item.count = count;
+        await ask({ op: "count", id: item.id, version: item.version, updatedAt: item.updatedAt, count }, ctx).catch(() => undefined);
+      }
+      delete item.direct;
+      delete item.uncounted;
       artifacts.push(item);
     }
     const limit = action.limit ?? 50;
@@ -112,12 +127,16 @@ export function createService(deps: {
     const ticket = await deps.tickets().seal({ who, id: artifact.id, version: artifact.version }, ctx.clock.now());
     return `https://${domains[0]}/a/v/${ticket}/${encodePath(artifact.entry)}`;
   }
+  const reads = { ask, blob: deps.blob, audience };
   const service: Artifacts = {
     domains, preview,
+    download: createDownloads(reads),
+    thumbnail: createThumbnails(reads),
     async run(action, ctx) {
       const { who } = action;
       const operator = isOperator(who);
       if ((!operator && (!who.startsWith("web:") || who.length === 4)) || "also" in action || "projects" in action || "operator" in action) return { ok: false, error: "invalid" };
+      if ((action as { op: string }).op === "count") return { ok: false, error: "invalid" };
       if ((action.op === "inventory" && !operator) || (operator && (action.op === "remove" || action.op === "list"))) return { ok: false, error: "forbidden" };
       if (action.op === "list") return list(action, ctx);
       if (action.op === "publish" && !domains.includes(action.host)) return { ok: false, error: "invalid" };
@@ -137,6 +156,8 @@ export function createService(deps: {
       }
       if (!("artifact" in result)) throw new Error("artifacts-sql: unexpected result");
       if (!result.artifact.owned && !result.artifact.operator) delete result.artifact.access;
+      delete result.artifact.direct;
+      delete result.artifact.uncounted;
       if (action.op === "get" && result.artifact.kind === "gallery") {
         const items = await itemsOf(who, projects, result.artifact, ctx);
         if (items) result.artifact.items = items;
