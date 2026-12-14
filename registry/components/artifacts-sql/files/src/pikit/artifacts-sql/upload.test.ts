@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { blobStreamChunks, type BlobStore, checkBlobKey, CONVERSATION, RUN_REQUESTS } from "@pikit/contracts";
+import { blobStreamChunks, type BlobStore, checkBlobKey, CONVERSATION, type Principals, RUN_REQUESTS } from "@pikit/contracts";
 import { type AppContext, BACKGROUND_CONTEXT, type Context, withContextValue } from "@pikit/core";
 import { type FileInfo, ok } from "@pikit/pi-adapter/execution";
 import { createLocalExecution } from "@pikit/pi-adapter/node";
@@ -48,6 +48,7 @@ function fixture() {
     origin: () => "https://chat.example/",
     blob: () => store as BlobStore,
     within: (ctx: Context) => ctx as AppContext,
+    principals: undefined as (() => Principals | undefined) | undefined,
     async audience(_who: string, _id: string, _ctx: AppContext): Promise<string[]> { return []; },
     async save(action: ArtifactUpload, ctx: AppContext) {
       expect(ctx.value(RUN_REQUESTS)).toBeDefined();
@@ -138,6 +139,37 @@ test("dashboard follow-ups, delegation, missing space or mixed senders fail befo
   ]) await expect(run(args, ctx)).rejects.toThrow("artifact_save");
 });
 
+const space = { key: "googlechat:spaces/A", conversationId: "c", channel: "googlechat", space: "googlechat:spaces/A", agent: "builder" };
+const member = { requestId: "spaces/A/messages/1", sender: { channel: "googlechat", id: "users/1" } };
+const linked = (...web: string[]): Principals => ({
+  async of(principal) { return [principal, ...web.map(id => ({ channel: "web", id }))]; },
+  async find() { return []; },
+});
+
+test("a Google Chat sender saves as their linked web account, even in a group space, and gets the chat link", async () => {
+  const { root, run, saved, deps } = fixture();
+  writeFileSync(join(root, "index.html"), "ok");
+  deps.principals = () => linked("ana");
+  const ctx = withContextValue(CONVERSATION, space, withContextValue(RUN_REQUESTS, { list: async () => [member] }, BACKGROUND_CONTEXT));
+  const result = await run({ ...args, who: "web:bob" } as typeof args, ctx);
+  expect(result.output).toEqual([{ type: "text", text: `Saved artifact ${id} (version 1).\nhttps://chat.example/chat/#/artifacts/${id}` }]);
+  expect(saved[0]).toEqual({ op: "create", who: "web:ana", assistant: "builder", manifest: saved[0]!.manifest });
+});
+
+test("a Google Chat sender with no linked web account is told to sign in once, before workspace access", async () => {
+  const { run, env, deps } = fixture();
+  env.absolutePath = async () => { throw new Error("unexpected workspace access"); };
+  const ctx = withContextValue(CONVERSATION, space, withContextValue(RUN_REQUESTS, { list: async () => [member] }, BACKGROUND_CONTEXT));
+  await expect(run(args, ctx)).rejects.toThrow("sign in to Neural Chat once with the same email");
+  deps.principals = () => linked();
+  await expect(run(args, ctx)).rejects.toThrow("sign in to Neural Chat once with the same email");
+  deps.principals = () => linked("ana");
+  const mixed = withContextValue(CONVERSATION, space, withContextValue(RUN_REQUESTS, {
+    list: async () => [member, { ...member, requestId: "m2", sender: { channel: "googlechat", id: "users/2" } }],
+  }, BACKGROUND_CONTEXT));
+  await expect(run(args, mixed)).rejects.toThrow("one signed-in sender");
+});
+
 test("sender substitution during staging or a steer during the final membership lookup rolls back the staged blobs", async () => {
   const { root, run, deps, removed, blobs, saved } = fixture();
   writeFileSync(join(root, "index.html"), "ok");
@@ -158,7 +190,7 @@ test("sender substitution during staging or a steer during the final membership 
 test("preflight requires one authenticated caller and a complete revision pair", async () => {
   const { run, env } = fixture();
   env.absolutePath = async () => { throw new Error("unexpected workspace access"); };
-  for (const ctx of [BACKGROUND_CONTEXT, web(), web("ana", "bob")]) await expect(run(args, ctx)).rejects.toThrow("web sender");
+  for (const ctx of [BACKGROUND_CONTEXT, web(), web("ana", "bob")]) await expect(run(args, ctx)).rejects.toThrow("one signed-in sender");
   await expect(run({ ...args, id })).rejects.toThrow("version");
   await expect(run({ ...args, version: 1 })).rejects.toThrow("id");
   await expect(run({ ...args, id, version: 0 })).rejects.toThrow("version");
