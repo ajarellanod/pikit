@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type ArtifactAction, type Artifacts, CONVERSATION, type ConversationRef, type Principals, RUN_REQUESTS, type RunRequest } from "@pikit/contracts";
+import { type ArtifactAction, type Artifacts, type Caller, CONVERSATION, type ConversationRef, type Principals, type ProjectStore, RUN_REQUESTS, type RunRequest } from "@pikit/contracts";
 import { type AppContext, BACKGROUND_CONTEXT, type Context, withContextValue } from "@pikit/core";
 import type { ToolExecutionApi } from "@pikit/pi-adapter/tools";
 import { type DocumentV2, isDocumentV2 } from "./document.ts";
@@ -41,7 +41,11 @@ function fixture(source: unknown = doc) {
       return { ok: true, artifact, source } as Awaited<ReturnType<Artifacts["run"]>>;
     },
   };
-  const deps = { service, origin: () => "https://chat.example", within: (ctx: Context) => ctx as AppContext, principals: undefined as (() => Principals | undefined) | undefined };
+  const deps = {
+    service, origin: () => "https://chat.example", within: (ctx: Context) => ctx as AppContext, principals: undefined as (() => Principals | undefined) | undefined,
+    projects: undefined as (() => ProjectStore | undefined) | undefined,
+    projectOf: async (_id: string, _ctx: AppContext): Promise<string | undefined> => { throw new Error("unexpected project lookup"); },
+  };
   const tool = createEditorTool(deps);
   const run = (args: Record<string, unknown>, ctx: Context = web()) => tool.execute(args as Parameters<typeof tool.execute>[0], {} as ToolExecutionApi, ctx);
   const text = async (args: Record<string, unknown>, ctx?: Context) => ((await run(args, ctx)).output?.[0] as { text: string } | undefined)?.text ?? "";
@@ -212,4 +216,64 @@ test("no automatic conflict retry, no disclosure on infrastructure failure or a 
   await expect(run(read, web("web:ana", users))).rejects.toThrow("one signed-in sender");
   service.run = async () => { throw new Error("secret blob key"); };
   await expect(run(read)).rejects.toThrow("service unavailable");
+});
+
+const P = "b".repeat(32);
+/** A project of `space` whose only members are web `members`. */
+function projects(space: string, members: string[]): ProjectStore {
+  return {
+    async get(at: string, caller: Caller) {
+      const member = caller.kind === "people" && caller.principals.some(p => p.channel === "web" && members.includes(p.id));
+      return at === space && member ? { id: P, space, name: "P", description: "", agents: [], owner: { channel: "web", id: members[0] }, members: 1, createdAt: 1, updatedAt: 1, version: 1, coreTokens: 1 } : undefined;
+    },
+  } as unknown as ProjectStore;
+}
+
+test("in a project's chat a new document is shared with the project, and only documents shared with it are read or revised", async () => {
+  const { calls, run, text, deps } = fixture();
+  deps.projects = () => projects(`project:${P}`, ["ana"]);
+  let shared: string | undefined = P;
+  const asked: string[] = [];
+  deps.projectOf = async (artifact) => { asked.push(artifact); return shared; };
+  const chat = web(`project:${P}`);
+  await run({ op: "create", title: "Plan", markdown: "hi" }, chat);
+  expect(updates(calls)[0]).toMatchObject({ op: "create", who: "web:ana", assistant: "a", project: P, title: "Plan" });
+  // The personal chat creates privately, as before.
+  await run({ op: "create", title: "Mine", markdown: "hi" });
+  expect(updates(calls)[1]).not.toHaveProperty("project");
+  expect(await text(read, chat)).toContain("unselected");
+  expect(await text({ ...read, op: "update", markdown: "# New" }, chat)).toContain("Saved document");
+  expect(asked.length).toBeGreaterThanOrEqual(2);
+  const before = calls.length;
+  for (const other of [undefined, "c".repeat(32)]) {
+    shared = other;
+    await expect(run(read, chat)).rejects.toThrow("not shared with this conversation's project");
+  }
+  expect(calls).toHaveLength(before);
+  // Sharing removed while the head was read: nothing is shown or written.
+  shared = P;
+  deps.projectOf = async () => { const now = shared; shared = undefined; return now; };
+  await expect(run({ ...read, op: "update", markdown: "x" }, chat)).rejects.toThrow("sharing changed");
+  expect(calls.slice(before).map(a => a.op)).toEqual(["source"]);
+  // Not a member of the chat's project, or a group chat with no project: refused before the service.
+  deps.projects = () => projects(`project:${P}`, ["bob"]);
+  await expect(run(read, chat)).rejects.toThrow("a project you are in");
+  await expect(run({ op: "create", title: "x", markdown: "x" }, chat)).rejects.toThrow("a project you are in");
+  deps.principals = () => linked;
+  deps.projects = () => projects("googlechat:spaces/other", ["ana"]);
+  await expect(run(read, runContext(chatSpace, chatter, "Space"))).rejects.toThrow("direct message");
+  expect(calls.slice(before).map(a => a.op)).toEqual(["source"]);
+});
+
+test("a Google Chat space that is a project's shares new documents with it; mixed senders are still refused", async () => {
+  const { calls, run, deps } = fixture();
+  deps.principals = () => linked;
+  deps.projects = () => projects(chatSpace.space, ["ana"]);
+  deps.projectOf = async () => P;
+  await run({ op: "create", title: "Plan", markdown: "hi" }, runContext(chatSpace, chatter, "Space"));
+  expect(updates(calls)[0]).toMatchObject({ who: "web:ana", assistant: "writer", project: P });
+  await run(read, runContext(chatSpace, chatter, "Space"));
+  const mixed = [...chatter, { requestId: "spaces/D/messages/2", sender: { channel: "googlechat", id: "users/2" } }];
+  await expect(run(read, runContext(chatSpace, mixed, "Space"))).rejects.toThrow("one signed-in sender");
+  expect(calls.map(a => a.op)).toEqual(["create", "source"]);
 });

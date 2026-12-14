@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { blobStreamChunks, type BlobStore, checkBlobKey, CONVERSATION, type Principals, RUN_REQUESTS } from "@pikit/contracts";
+import { blobStreamChunks, type BlobStore, type Caller, checkBlobKey, CONVERSATION, type Principals, type ProjectStore, RUN_REQUESTS } from "@pikit/contracts";
 import { type AppContext, BACKGROUND_CONTEXT, type Context, withContextValue } from "@pikit/core";
 import { type FileInfo, ok } from "@pikit/pi-adapter/execution";
 import { createLocalExecution } from "@pikit/pi-adapter/node";
@@ -49,7 +49,9 @@ function fixture() {
     blob: () => store as BlobStore,
     within: (ctx: Context) => ctx as AppContext,
     principals: undefined as (() => Principals | undefined) | undefined,
+    projects: undefined as (() => ProjectStore | undefined) | undefined,
     async audience(_who: string, _id: string, _ctx: AppContext): Promise<string[]> { return []; },
+    async membership(_who: string, _project: string, _ctx: AppContext): Promise<string[]> { throw new Error("unexpected membership"); },
     async save(action: ArtifactUpload, ctx: AppContext) {
       expect(ctx.value(RUN_REQUESTS)).toBeDefined();
       expect(action.manifest.files.every(f => blobs.has(f.key))).toBe(true);
@@ -319,4 +321,37 @@ test("failed metadata or blob writes roll back only the new immutable keys", asy
   store.putStream = async (...args) => { await put(...args); throw new Error(`failed put of private key ${args[0]}`); };
   await expect(run()).rejects.toThrow(/^artifact_save: workspace file changed or storage failed$/);
   expect([...blobs.keys()]).toEqual(original);
+});
+
+const P = "d".repeat(32);
+const projectOf = (space: string): ProjectStore => ({
+  async get(at: string, caller: Caller) {
+    const ana = caller.kind === "people" && caller.principals.some(p => p.channel === "web" && p.id === "ana");
+    return at === space && ana ? { id: P, space, name: "P", description: "", agents: [], owner: { channel: "web", id: "ana" }, members: 1, createdAt: 1, updatedAt: 1, version: 1, coreTokens: 1 } : undefined;
+  },
+}) as unknown as ProjectStore;
+
+test("in a project's chat a new artifact names the project with the membership the store requires; revisions and other chats do not", async () => {
+  const { root, run, saved, deps } = fixture();
+  writeFileSync(join(root, "index.html"), "ok");
+  deps.projects = () => projectOf(`project:${P}`);
+  const checked: string[] = [];
+  deps.membership = async (who, project) => { checked.push(`${who} ${project}`); return [project]; };
+  const chat = { key: "web:ana:1", conversationId: "c", agent: "builder", channel: "web", space: `project:${P}` };
+  const ctx = withContextValue(CONVERSATION, chat, web("ana"));
+  await run({ ...args, project: "elsewhere", projects: ["x"] } as typeof args, ctx);
+  expect(saved[0]).toEqual({ op: "create", who: "web:ana", assistant: "builder", project: P, projects: [P], manifest: saved[0]!.manifest });
+  expect(checked).toEqual([`web:ana ${P}`]);
+  await run({ ...args, id, version: 2 }, ctx);
+  expect(saved[1]).toEqual({ op: "revise", who: "web:ana", id, expected: 2, projects: [], manifest: saved[1]!.manifest });
+  // Personal chat, and a chat whose project the sender is not in: private as before.
+  await run(args, withContextValue(CONVERSATION, { ...chat, space: "web:ana" }, web("ana")));
+  deps.projects = () => projectOf("project:other");
+  await run(args, ctx);
+  expect(saved.slice(2).map(a => "project" in a)).toEqual([false, false]);
+  // A steer that changes the project during staging rolls back.
+  let calls = 0;
+  deps.projects = () => calls++ ? projectOf("project:other") : projectOf(`project:${P}`);
+  await expect(run(args, ctx)).rejects.toThrow("sender changed");
+  expect(saved).toHaveLength(4);
 });
