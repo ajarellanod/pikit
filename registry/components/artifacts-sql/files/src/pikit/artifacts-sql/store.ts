@@ -185,7 +185,7 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
   if (a.op === "resolve") return version(a.version) ? resolve(tx, a, now) : invalid;
   if (a.op === "files") {
     if (!version(a.version)) return invalid;
-    const [meta] = await tx.query<Omit<Manifest, "files">>(`SELECT title, kind, entry FROM ${VERSIONS} WHERE id = ? AND version = ?`, [id, a.version]);
+    const [meta] = await tx.query<Omit<Manifest, "files" | "source">>(`SELECT title, kind, entry FROM ${VERSIONS} WHERE id = ? AND version = ?`, [id, a.version]);
     if (!meta) return missing;
     const files = await tx.query<ArtifactFile>(`SELECT path, key, size, type FROM ${FILES} WHERE id = ? AND version = ? ORDER BY position`, [id, a.version]);
     const source = artifact.owned ? await sourceOf(tx, id, a.version) : undefined;
