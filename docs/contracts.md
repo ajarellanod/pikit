@@ -60,7 +60,7 @@ for (const c of createChannelConformance(() => myFixture())) test(`${c.group}: $
 | `workspace` | single | execution-boat, execution-gondolin, execution-remote, workspace-local | execution-serve, artifacts-sql?, channel-google-chat?, channel-telegram?, channel-telegram-webhook?, channel-web?, runtime-pi?, tool-bash?, tool-edit?, tool-read?, tool-space-files?, tool-write? | `createWorkspaceConformance` (`@pikit/pi-adapter/testing/neutral`) |
 | `scheduler` | single | scheduler-sql | scheduler-admit, scheduler-routines, tool-schedule | `createSchedulerConformance` (scheduler-sql's `conformance.ts`; declared by scheduler-sql, below) |
 | `memory` | single | memory-sql | memory-recall, memory-summaries, channel-web?, projects-context?, projects-sql? | `createMemoryConformance` (memory-sql's `conformance.ts`; declared by memory-sql, below) |
-| `artifacts` | single | artifacts-sql | channel-web? | experimental: provider and HTTP cases |
+| `artifacts` | single | artifacts-sql | admin-api?, channel-web? | experimental: provider and HTTP cases |
 | `projects` | single | projects-sql | projects-context, artifacts-sql?, channel-web?, memory-recall?, tool-space-files? | `createProjectsConformance`, with `changeLogCases` |
 | `space.files` | single | tool-space-files | channel-web?, projects-context? | `changeLogCases` in its provider's suite (tool-space-files' `space-files.test.ts`, and the workerd lane) |
 | `principals` | single | none | artifacts-sql?, channel-web?, memory-recall? | none (no kit provider: neural-agents' people directory) |

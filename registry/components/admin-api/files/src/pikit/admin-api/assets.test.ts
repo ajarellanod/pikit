@@ -4,7 +4,7 @@
  */
 
 import { expect, test } from "bun:test";
-import { createAssets, type DashboardFiles } from "./assets.ts";
+import { createAssets, CSP, type DashboardFiles } from "./assets.ts";
 import { DASHBOARD_FILES } from "./dashboard-files.ts";
 
 const base64 = (text: string) => Buffer.from(text).toString("base64");
@@ -53,6 +53,28 @@ test("served under /admin/ to anyone; pages fall back to index.html; assets/ is 
   expect(await assets.serve("/admin/").text()).toContain("id=root");
   expect(assets.serve("/admin/assets/missing.js").status).toBe(404);
   expect(assets.built()).toBe(true);
+});
+
+test("the dashboard may frame private previews only on the configured host, never be framed", () => {
+  let ready = false;
+  const assets = createAssets(BUILT, () => {
+    expect(ready).toBe(true);
+    return "preview.example.org";
+  });
+  ready = true;
+  for (const path of ["/admin/", "/admin/conversations/1", "/admin/assets/index-abc123.js", "/admin/assets/missing.js", "/admin"]) {
+    const { headers } = assets.serve(path);
+    expect(headers.get("content-security-policy")).toBe(`${CSP}; frame-src 'self' https://preview.example.org/a/v/`);
+    expect(headers.get("x-frame-options")).toBe("DENY");
+  }
+});
+
+test("a missing or malformed preview host leaves the dashboard policy unchanged", () => {
+  for (const host of [undefined, "", "*.example.org", "example.org/", "example.org https://other.org", "example.org; script-src *"]) {
+    const { headers } = createAssets(BUILT, () => host).serve("/admin/");
+    expect(headers.get("content-security-policy")).toBe(CSP);
+    expect(headers.get("x-frame-options")).toBe("DENY");
+  }
 });
 
 test("a path is looked up among the files only: none leaves them (a page gets index.html, assets/ a 404)", async () => {

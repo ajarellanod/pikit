@@ -28,7 +28,8 @@
       "agent.directory",
       "agent.tool",
       "agent.skill",
-      "agent.command"
+      "agent.command",
+      "artifacts"
     ]
   },
   "provides": [
@@ -58,7 +59,8 @@
         "agent.directory",
         "agent.tool",
         "agent.skill",
-        "agent.command"
+        "agent.command",
+        "artifacts"
       ]
     },
     "worker": {
@@ -70,7 +72,9 @@
         "actor.mailbox",
         "conversations.directory"
       ],
-      "optional": []
+      "optional": [
+        "artifacts"
+      ]
     }
   },
   "generated": [
