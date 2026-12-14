@@ -59,7 +59,7 @@ export function excerptOf(source: unknown): string | undefined {
 type Head = Pick<Artifact, "id" | "title" | "kind" | "entry" | "version"> & {
   owner: string; created_at: number; updated_at: number; project: string | null; project_role: Role;
   host: string | null; token: string | null; pinned: number | null; expires_at: number | null;
-  direct: number; thumb: number; excerpt: string | null; item_count: number | null; summarized: number | null; has_json: number;
+  direct: number; thumb: number; assistant: string | null; excerpt: string | null; item_count: number | null; summarized: number | null; has_json: number;
 };
 const marks = (values: readonly unknown[]) => values.map(() => "?").join(",");
 const best = (roles: Role[]): Role | undefined => roles.includes("editor") ? "editor" : roles.includes("commenter") ? "commenter" : roles.length ? "viewer" : undefined;
@@ -125,6 +125,7 @@ export async function visible(tx: SqlStatements, caller: Identity, now: number, 
     const batch = await tx.query<Head>(
       `WITH me(p) AS (VALUES ${people.map(() => "(?)").join(",")})
        SELECT a.*, v.title, v.kind, v.entry, ${direct} AS direct, ${thumbnailSql} AS thumb,
+         (SELECT c.assistant FROM artifacts_sql_creators c WHERE c.id = a.id) AS assistant,
          s.excerpt, s.count AS item_count, s.id IS NOT NULL AS summarized,
          EXISTS (SELECT 1 FROM ${FILES} j WHERE j.id = a.id AND j.version = a.version AND j.path = 'artifact.json') AS has_json
        FROM ${ITEMS} a JOIN ${VERSIONS} v ON v.id = a.id AND v.version = a.version
@@ -151,6 +152,7 @@ export async function visible(tx: SqlStatements, caller: Identity, now: number, 
     const item: Artifact = { id, title, entry, kind, version, createdAt, updatedAt, owned: people.includes(r.owner) };
     const grants = readers.filter((row) => row.id === id);
     if (r.thumb) item.thumbnail = true;
+    if (r.assistant !== null) item.assistant = r.assistant;
     // Only a library page computes summaries; a single read would show a stale or missing one.
     if (page) {
       if (r.excerpt !== null && r.kind === "document") item.excerpt = r.excerpt;

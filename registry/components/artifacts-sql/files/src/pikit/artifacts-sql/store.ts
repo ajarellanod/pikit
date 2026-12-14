@@ -10,6 +10,7 @@ import { recordSummary, SUMMARIES, summarySchema, validQuery, visible } from "./
 
 import { COMMENTS, commentSchema, handleComments, isCommentAction, markApplied, suggestionOf } from "./comments.ts";
 import { GUESTS, guestSchema } from "./guests.ts";
+import { decideRequest, listRequests, pendingCount, REQUESTS, requestAccess, requestSchema, settleGranted } from "./requests.ts";
 
 const ITEMS = "artifacts_sql_items";
 const VERSIONS = "artifacts_sql_versions";
@@ -23,6 +24,7 @@ const schema = [
   commentSchema,
   summarySchema,
   ...guestSchema,
+  ...requestSchema,
   `CREATE TABLE IF NOT EXISTS ${ITEMS} (id TEXT PRIMARY KEY, owner TEXT NOT NULL, version INTEGER NOT NULL,
     created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, project TEXT, host TEXT, token TEXT UNIQUE, pinned INTEGER, expires_at BIGINT)`,
   `CREATE INDEX IF NOT EXISTS ${ITEMS}_owner ON ${ITEMS} (owner)`,
@@ -225,18 +227,30 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
     return { ok: true, artifact, ...(coalesced !== undefined && { coalesced }) };
   };
   if (a.op === "create") {
-    if (!complete(a.manifest) || (a.assistant !== undefined && !text(a.assistant))) return invalid;
+    if (!complete(a.manifest) || (a.assistant !== undefined && !text(a.assistant)) || (a.project !== undefined && !text(a.project))) return invalid;
+    // Only a project the service found the caller a current member of.
+    if (a.project !== undefined && !a.projects?.includes(a.project)) return forbidden;
     await append(tx, id, 1, a.manifest, now, a.who);
     if (a.assistant) await tx.run(`INSERT INTO ${CREATORS} (id, assistant) VALUES (?, ?)`, [id, a.assistant]);
+    if (a.project !== undefined) await tx.run(`UPDATE ${ITEMS} SET project = ?, project_role = 'editor' WHERE id = ?`, [a.project, id]);
     return updated();
   }
   const [artifact] = await visible(tx, a, now, id);
+  // The same answer whether or not the artifact exists or is readable.
+  if (a.op === "requestAccess") return requestAccess(tx, a, artifact, now);
   if (!artifact) return missing;
   const manager = artifact.owned || artifact.operator === true;
+  if (a.op === "requests" || a.op === "decideRequest") {
+    if (!manager) return forbidden;
+    return a.op === "requests" ? listRequests(tx, id) : decideRequest(tx, artifact, a, now);
+  }
   // Editors and commenters may read history and older revisions; viewers only the head.
   const historian = manager || artifact.role === "editor" || artifact.role === "commenter";
   if (isCommentAction(a)) return handleComments(tx, artifact, a, now);
-  if (a.op === "get") return { ok: true, artifact };
+  if (a.op === "get") {
+    const pending = manager ? await pendingCount(tx, id) : 0;
+    return { ok: true, artifact: pending ? { ...artifact, pendingRequests: pending } : artifact };
+  }
   if (a.op === "people") {
     const [row] = await tx.query<{ owner: string; project: string | null }>(`SELECT owner, project FROM ${ITEMS} WHERE id = ?`, [id]);
     const readers = await tx.query<{ principal: string }>(`SELECT principal FROM ${READERS} WHERE id = ? ORDER BY principal LIMIT 100`, [id]);
@@ -324,6 +338,7 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
         const role = readerRoles && Object.hasOwn(readerRoles, person) ? readerRoles[person]! : "viewer";
         await tx.run(`INSERT INTO ${READERS} (id, principal, role) VALUES (?, ?, ?)`, [id, person, role]);
       }
+      await settleGranted(tx, id, a.who, now);
       await tx.run(`UPDATE ${ITEMS} SET project = ?, project_role = ?, updated_at = ? WHERE id = ?`, [project ?? null, projectRole ?? "viewer", now, id]);
       break;
     }
@@ -341,7 +356,7 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
       break;
     case "remove":
       if (!artifact.owned || artifact.operator) return forbidden;
-      for (const table of [CREATORS, COMMENTS, SUMMARIES, SOURCES, FILES, HISTORY, VERSIONS, READERS, ITEMS]) await tx.run(`DELETE FROM ${table} WHERE id = ?`, [id]);
+      for (const table of [CREATORS, COMMENTS, SUMMARIES, REQUESTS, SOURCES, FILES, HISTORY, VERSIONS, READERS, ITEMS]) await tx.run(`DELETE FROM ${table} WHERE id = ?`, [id]);
       return { ok: true, removed: true };
     default:
       return invalid;
