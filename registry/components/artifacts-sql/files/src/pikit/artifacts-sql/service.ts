@@ -1,5 +1,5 @@
 import type { AppContext } from "@pikit/core";
-import type { ArtifactAction, ArtifactInfo, ArtifactResult, Artifacts, BlobStore, Principals, ProjectStore } from "@pikit/contracts";
+import type { ArtifactAction, ArtifactGalleryItem, ArtifactInfo, ArtifactResult, Artifacts, BlobStore, Principals, ProjectStore } from "@pikit/contracts";
 import { saveStructured } from "./editor.ts";
 import { isOperator, type Action, type Result } from "./types.ts";
 import { encodePath, type Tickets } from "./tickets.ts";
@@ -7,6 +7,36 @@ import { encodePath, type Tickets } from "./tickets.ts";
 import { isCommentAction } from "./comments.ts";
 
 export type Ask = (action: Action, ctx: AppContext) => Promise<Result>;
+
+/** A gallery's optional `artifact.json` at the bundle root. */
+export const GALLERY_MANIFEST = "artifact.json";
+const MAX_GALLERY_BYTES = 256 * 1024;
+const plain = (value: unknown, max: number): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= max && value.trim() === value && !/[\p{Cc}\p{Cs}]/u.test(value);
+const size = (value: unknown) => value === undefined || (Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= 100_000);
+
+/** Untrusted bytes from the bundle: `{ items: [{ id, title, src, width?, height?, group? }] }`, at most 500, each
+ * `src` a file of the same revision. Anything else, or any invalid item, yields no items at all. Plain data, never HTML. */
+export function galleryItems(bytes: Uint8Array, paths: ReadonlySet<string>): ArtifactGalleryItem[] | undefined {
+  if (bytes.length > MAX_GALLERY_BYTES) return;
+  let data: unknown;
+  try { data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); } catch { return; }
+  if (data === null || typeof data !== "object" || Array.isArray(data) || !Array.isArray((data as { items?: unknown }).items)) return;
+  const list = (data as { items: unknown[] }).items;
+  if (list.length > 500) return;
+  const ids = new Set<string>();
+  const items: ArtifactGalleryItem[] = [];
+  for (const item of list) {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) return;
+    const { id, title, src, width, height, group } = item as Record<string, unknown>;
+    if (Object.keys(item).some((key) => !["id", "title", "src", "width", "height", "group"].includes(key))) return;
+    if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || ids.has(id) || !plain(title, 256)) return;
+    if (typeof src !== "string" || !paths.has(src) || !size(width) || !size(height) || (group !== undefined && !plain(group, 128))) return;
+    ids.add(id);
+    items.push({ id, title, src, ...(width !== undefined && { width: width as number }), ...(height !== undefined && { height: height as number }), ...(group !== undefined && { group }) });
+  }
+  return items;
+}
 
 /** The project index is a list of candidates only. Recheck the owning actor before disclosing even a title. */
 export function createService(deps: {
@@ -68,6 +98,15 @@ export function createService(deps: {
     const limit = action.limit ?? 50;
     return { ok: true, artifacts, ...(result.artifacts.length === limit && { nextOffset: (action.offset ?? 0) + limit }) };
   }
+  /** Same caller, same revision: the file list check is the reader's own. A missing or invalid file means no items. */
+  async function itemsOf(who: string, projects: string[], artifact: ArtifactInfo, ctx: AppContext) {
+    const result = await ask({ op: "files", who, projects, id: artifact.id, version: artifact.version }, ctx);
+    if (!result.ok || !("manifest" in result)) return;
+    const file = result.manifest.files.find((f) => f.path === GALLERY_MANIFEST);
+    if (!file || file.size > MAX_GALLERY_BYTES) return;
+    const value = await deps.blob().get(file.key).catch(() => undefined);
+    return value && galleryItems(value.bytes, new Set(result.manifest.files.map((f) => f.path)));
+  }
   async function preview(who: string, artifact: Pick<ArtifactInfo, "id" | "version" | "entry">, ctx: AppContext) {
     const ticket = await deps.tickets().seal({ who, id: artifact.id, version: artifact.version }, ctx.clock.now());
     return `https://${domains[0]}/a/v/${ticket}/${encodePath(artifact.entry)}`;
@@ -97,6 +136,10 @@ export function createService(deps: {
       }
       if (!("artifact" in result)) throw new Error("artifacts-sql: unexpected result");
       if (!result.artifact.owned && !result.artifact.operator) delete result.artifact.access;
+      if (action.op === "get" && result.artifact.kind === "gallery") {
+        const items = await itemsOf(who, projects, result.artifact, ctx);
+        if (items) result.artifact.items = items;
+      }
       return result;
     },
   };

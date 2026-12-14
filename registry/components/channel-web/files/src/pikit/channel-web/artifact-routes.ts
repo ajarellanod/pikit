@@ -13,11 +13,11 @@ const BODY = 32 * 1024;
 const DAY = 86_400_000;
 const Role = Type.Union([Type.Literal("viewer"), Type.Literal("commenter"), Type.Literal("editor")]);
 const EDIT_BODY = 260 * 1024;
-const Kind = Type.Union([Type.Literal("document"), Type.Literal("design")]);
+const Kind = Type.Literal("document");
 const Editable = {
   kind: Kind,
   title: Type.String({ minLength: 1, maxLength: 256 }),
-  // The provider validates every block or element before storing anything.
+  // The provider validates every node of the format 2 value before storing anything.
   source: Type.Object({ kind: Kind }),
 };
 const Create = Type.Object(Editable, { additionalProperties: false });
@@ -95,8 +95,9 @@ async function emailsOf(info: ArtifactInfo, accounts: Accounts, ctx: AppContext)
 }
 
 function shown(info: ArtifactInfo, readers?: Awaited<ReturnType<typeof emailsOf>>) {
-  const { id, title, kind, version, updatedAt, owned, access, publication } = info;
-  const item = { id, title, kind, version, updatedAt, owner: owned };
+  const { id, title, kind, version, updatedAt, owned, access, publication, items } = info;
+  // Gallery items come only with a detail read; they are inert data, paths within the revision.
+  const item = { id, title, kind, version, updatedAt, owner: owned, ...(items && { items }) };
   if (!owned) return { ...item, role: info.role };
   return {
     ...item,

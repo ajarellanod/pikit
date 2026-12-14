@@ -7,12 +7,17 @@ import { API, bodyOf, checked, json, Refused, type UserRoute } from "./routes.ts
 const ROOT = `${API}/artifacts/:id/comments`;
 const strict = { additionalProperties: false };
 const coordinate = Type.Optional(Type.Number({ minimum: 0, maximum: 1 }));
-const Anchor = Type.Object({
-  kind: Type.Union([Type.Literal("gallery"), Type.Literal("design"), Type.Literal("document")]),
+const fraction = Type.Number({ minimum: 0, maximum: 1 });
+// New design anchors are refused; stored ones are still returned.
+const Anchor = Type.Union([Type.Object({
+  kind: Type.Union([Type.Literal("gallery"), Type.Literal("document")]),
   target: Type.String({ minLength: 1, maxLength: 256 }),
   x: coordinate, y: coordinate,
   quote: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
-}, strict);
+}, strict), Type.Object({
+  kind: Type.Literal("page"), target: Type.Literal("page"), x: fraction, y: fraction,
+  w: Type.Optional(Type.Number({ exclusiveMinimum: 0, maximum: 16384 })), sy: Type.Optional(fraction),
+}, strict)]);
 const Create = Type.Object({
   version: Type.Integer({ minimum: 1, maximum: 2_147_483_647 }),
   text: Type.String({ minLength: 1, maxLength: 2000 }),
@@ -41,7 +46,7 @@ export function provideArtifactComments(user: UserRoute, { forUser, idOf, run }:
   user(`POST ${ROOT}`, async (request, ctx, me) => {
     const { service, who } = forUser(me.id);
     const { version, text, threadId, anchor } = checked(Create, await bodyOf(request, 20 * 1024));
-    if (!text.trim() || (threadId && anchor) || (anchor && ((anchor.x === undefined) !== (anchor.y === undefined) || !anchor.target.trim() || anchor.quote?.trim() === ""))) {
+    if (!text.trim() || (threadId && anchor) || (anchor && anchor.kind !== "page" && ((anchor.x === undefined) !== (anchor.y === undefined) || !anchor.target.trim() || anchor.quote?.trim() === ""))) {
       throw new Refused(400, "invalid_request", "invalid comment or anchor");
     }
     // Do not use email addresses as fallback display names.

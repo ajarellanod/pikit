@@ -40,7 +40,7 @@ async function fixture(installed = true) {
         if (action.offset === 10) return { ok: true, artifacts: [], nextOffset: 15 };
         return { ok: true, artifacts: [artifact] };
       }
-      if (action.id !== item.id) return { ok: false, error: "not_found" };
+      if (action.op === "inventory" || action.id !== item.id) return { ok: false, error: "not_found" };
       if (action.op === "get") return { ok: true, artifact };
       if (!owned || (action.op === "access" && action.access.project === "left")) return { ok: false, error: "forbidden" };
       if (action.op === "publish" && action.version > item.version) return { ok: false, error: "conflict" };

@@ -5,7 +5,9 @@
 import type { AppContext } from "@pikit/core";
 import type { JsonValue } from "./json.ts";
 
-type Structured = { kind: "document" | "design"; title: string; source: JsonValue };
+/** Only documents are structured. A document source is `{ kind: "document", format: 2, value }`, a Plate
+ * value restricted to an allowlist; older format 1 sources are returned migrated. Stored designs became html. */
+type Structured = { kind: "document"; title: string; source: JsonValue };
 
 type ArtifactRole = "viewer" | "commenter" | "editor";
 
@@ -27,7 +29,12 @@ export type ArtifactInfo = {
    * readerRoles is keyed by granted principal, and omitted roles mean viewer. */
   access?: { readers?: string[]; readerRoles?: Record<string, ArtifactRole>; project?: string; projectRole?: ArtifactRole };
   publication?: { host: string; token: string; version: number; expiresAt?: number };
+  /** Galleries only, on `get`: the validated `artifact.json` items of the current revision. Inert data;
+   * `src` is a file path within that revision, never markup or a URL. */
+  items?: ArtifactGalleryItem[];
 };
+
+export type ArtifactGalleryItem = { id: string; title: string; src: string; width?: number; height?: number; group?: string };
 
 /** Immutable revision metadata. Older saves may lack an exact timestamp or author. */
 export type ArtifactRevision = Pick<ArtifactInfo, "version" | "title" | "entry" | "kind"> & {
@@ -35,15 +42,13 @@ export type ArtifactRevision = Pick<ArtifactInfo, "version" | "title" | "entry" 
   author?: string;
 };
 
-/** An opaque item, layer or block identifier within one revision. Coordinates are a pair
- * of fractions of the target, measured from top left. All fields are inert plain text or numbers. */
-export type ArtifactAnchor = {
-  kind: "gallery" | "design" | "document";
-  target: string;
-  x?: number;
-  y?: number;
-  quote?: string;
-};
+/** An opaque item or block identifier within one revision. Coordinates are a pair of fractions of
+ * the target, measured from top left. All fields are inert plain text or numbers. A page pin is relative
+ * to the page frame: `w` is the frame's viewport width in CSS pixels, `sy` the page's scroll fraction
+ * when known. `design` anchors are only returned from older comments; new ones are refused. */
+export type ArtifactAnchor =
+  | { kind: "gallery" | "document" | "design"; target: string; x?: number; y?: number; quote?: string }
+  | { kind: "page"; target: "page"; x: number; y: number; w?: number; sy?: number };
 
 /** Private to the current audience; author is a display name, never the principal used for `mine`.
  * Deleting a message does not delete other authors' replies. Resolution applies to the thread. */
@@ -78,6 +83,7 @@ export type ArtifactAction = { who: string } & (
   | { op: "inventory"; filter: ArtifactInventoryFilter }
   | { op: "comments"; id: string }
   // The channel supplies author from the session. A reply inherits its thread's anchor and version.
+  // Resolving or reopening a thread: its author (while they may comment), the owner or an operator.
   | { op: "comment"; id: string; author: string; text: string; version: number; anchor?: ArtifactAnchor; threadId?: string }
   | { op: "resolveComment"; id: string; commentId: string; resolved: boolean }
   | { op: "deleteComment"; id: string; commentId: string }

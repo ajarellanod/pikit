@@ -1,5 +1,6 @@
 /** Only metadata lives here. The trusted uploader has already written immutable private blobs. */
 import { blobKeyProblem, isJsonObject, mediaTypeOf, type JsonValue, type SqlDatabase, type SqlStatements } from "@pikit/contracts";
+import { isDocumentV1, toDocumentV2 } from "./document.ts";
 import { validSource } from "./editor.ts";
 import type { Action, Artifact, ArtifactFile, Identity, Manifest, Result, Role } from "./types.ts";
 import { readHistory } from "./history.ts";
@@ -35,7 +36,7 @@ const schema = [
     path TEXT NOT NULL, key TEXT NOT NULL, size BIGINT NOT NULL, type TEXT NOT NULL, PRIMARY KEY (id, version, path))`,
 ];
 
-/** Upgrade v1 grants in place. DDL and marker commit together, including on the first cold start. */
+/** Upgrade in place. DDL, data changes and each marker commit together, including on the first cold start. */
 async function initialize(tx: SqlStatements) {
   for (const statement of schema) await tx.run(statement);
   await tx.run(`CREATE TABLE IF NOT EXISTS artifacts_sql_migrations (name TEXT PRIMARY KEY)`);
@@ -43,6 +44,14 @@ async function initialize(tx: SqlStatements) {
     await tx.run(`ALTER TABLE ${READERS} ADD COLUMN role TEXT NOT NULL DEFAULT 'viewer'`);
     await tx.run(`ALTER TABLE ${ITEMS} ADD COLUMN project_role TEXT NOT NULL DEFAULT 'viewer'`);
     await tx.run(`INSERT INTO artifacts_sql_migrations (name) VALUES ('roles')`);
+  }
+  // Canvas designs are no longer edited. Each revision already has its static index.html render:
+  // keep serving it as html and drop the private design source, so nothing can edit or restore one.
+  if (!(await tx.query(`SELECT name FROM artifacts_sql_migrations WHERE name = 'designs'`)).length) {
+    await tx.run(`DELETE FROM ${SOURCES} WHERE EXISTS (SELECT 1 FROM ${VERSIONS} v
+      WHERE v.id = ${SOURCES}.id AND v.version = ${SOURCES}.version AND v.kind = 'design')`);
+    await tx.run(`UPDATE ${VERSIONS} SET kind = 'html' WHERE kind = 'design'`);
+    await tx.run(`INSERT INTO artifacts_sql_migrations (name) VALUES ('designs')`);
   }
 }
 
@@ -98,7 +107,10 @@ async function append(tx: SqlStatements, id: string, n: number, m: Manifest, now
 
 async function sourceOf(tx: SqlStatements, id: string, version: number): Promise<JsonValue | undefined> {
   const [row] = await tx.query<{ source: string }>(`SELECT source FROM ${SOURCES} WHERE id = ? AND version = ?`, [id, version]);
-  return row ? JSON.parse(row.source) : undefined;
+  if (!row) return undefined;
+  // Format 1 documents are returned (and restored, then saved) as format 2.
+  const source = JSON.parse(row.source) as JsonValue;
+  return isDocumentV1(source) ? toDocumentV2(source) as unknown as JsonValue : source;
 }
 
 type Head = Omit<Manifest, "files" | "source"> & {
@@ -273,7 +285,7 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
   switch (a.op) {
     case "revise":
       if (!version(a.expected) || !version(a.expected + 1) || !complete(a.manifest)) return invalid;
-      if (artifact.kind !== a.manifest.kind && (a.manifest.source !== undefined || artifact.kind === "document" || artifact.kind === "design")) return invalid;
+      if (artifact.kind !== a.manifest.kind && (a.manifest.source !== undefined || artifact.kind === "document")) return invalid;
       if (artifact.version !== a.expected) return { ok: false, error: "conflict" };
       await append(tx, id, a.expected + 1, a.manifest, now, a.who);
       break;

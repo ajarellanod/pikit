@@ -17,7 +17,7 @@ export function validFilter(value: unknown): value is ArtifactInventoryFilter {
         if (typeof field !== "string" || !field || field.length > 256 || field.trim() !== field || /[\p{Cc}\p{Cs}]/u.test(field)) return false;
         break;
       case "kind":
-        if (field !== "html" && field !== "gallery" && field !== "document" && field !== "design") return false;
+        if (field !== "html" && field !== "gallery" && field !== "document") return false;
         break;
       case "visibility":
         if (field !== "private" && field !== "shared" && field !== "public") return false;

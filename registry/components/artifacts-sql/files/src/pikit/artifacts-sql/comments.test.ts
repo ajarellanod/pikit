@@ -94,13 +94,50 @@ test("body and anchor bounds; neither forged thread ids nor extra anchor fields 
     { text: " \t" }, { text: "x".repeat(2001) }, { text: "bad" + String.fromCharCode(0) }, { author: "" }, { version: -1 },
     ...[null, {}, { ...anchor, target: " " }, { ...anchor, kind: "html" }, { ...anchor, quote: "x".repeat(513) },
       { ...anchor, target: "x".repeat(257) }, { ...anchor, x: -1 }, { ...anchor, y: 1.1 }, { ...anchor, y: undefined },
-      { ...anchor, url: "https://example.org" }].map((anchor) => ({ anchor })),
+      { ...anchor, url: "https://example.org" }, { ...anchor, kind: "design" },
+      ...[{ target: "frame" }, { x: undefined }, { y: 2 }, { w: 0 }, { w: 20000 }, { w: Number.NaN }, { sy: -0.1 }, { quote: "q" }]
+        .map((change) => ({ kind: "page", target: "page", x: 0.5, y: 0.5, ...change }))].map((anchor) => ({ anchor })),
   ]) expect(await store.run({ ...post, id, ...bad } as Action)).toEqual(invalid);
   expect(await store.run({ ...post, id, version: 2 })).toEqual(missing);
   expect(await store.run({ ...post, id, threadId: "missing" })).toEqual(missing);
-  for (const kind of ["design", "document"] as const) {
-    expect((await store.run({ ...post, id, text: "x".repeat(2000), anchor: { kind, target: "x".repeat(256), quote: "y".repeat(512) } })).ok).toBe(true);
-  }
-  for (let n = 2; n < 200; n++) expect((await store.run({ ...post, id })).ok).toBe(true);
+  expect((await store.run({ ...post, id, text: "x".repeat(2000), anchor: { kind: "document", target: "x".repeat(256), quote: "y".repeat(512) } })).ok).toBe(true);
+  const page = { kind: "page", target: "page", x: 0.25, y: 1, w: 1440, sy: 0.5 } as const;
+  expect(await store.run({ ...post, id, anchor: page })).toMatchObject({ ok: true, comment: { anchor: page } });
+  expect((await store.run({ ...post, id, anchor: { kind: "page", target: "page", x: 0, y: 0 } })).ok).toBe(true);
+  for (let n = 3; n < 200; n++) expect((await store.run({ ...post, id })).ok).toBe(true);
   expect(await store.run({ ...post, id })).toEqual(invalid);
+});
+
+test("stored design anchors stay readable; a thread's author, the owner and operators resolve and reopen it", async () => {
+  const legacy = { kind: "design", target: "box", x: 0.5, y: 0.5 };
+  await db.database.query(`INSERT INTO artifacts_sql_comments (id, comment_id, thread_id, version, anchor, principal, author, body, created_at, resolved)
+    VALUES (?, 'old', 'old', 1, ?, ?, 'Ana', 'Legacy', 1, 0)`, [id, JSON.stringify(legacy), who]);
+  expect(await store.run({ op: "comments", who, id })).toMatchObject({ comments: [{ id: "old", anchor: legacy }] });
+  await store.run({ op: "access", who, id, access: { readers: [ben, "web:cy"], readerRoles: { [ben]: "commenter", "web:cy": "commenter" } } });
+  const mine = await store.run({ ...post, id, who: ben, author: "Ben" });
+  if (!("comment" in mine)) throw new Error("comment failed");
+  const reply = await store.run({ ...post, id, who: "web:cy", author: "Cy", threadId: mine.comment.threadId });
+  if (!("comment" in reply)) throw new Error("reply failed");
+  const resolve = (actor: string, commentId: string, resolved = true) => store.run({ op: "resolveComment", id, who: actor, commentId, resolved });
+  // Only the thread's author, even when naming a reply of someone else's thread.
+  expect(await resolve("web:cy", mine.comment.id)).toEqual(forbidden);
+  expect(await resolve("web:cy", reply.comment.id)).toEqual(forbidden);
+  expect(await resolve(ben, "old")).toEqual(forbidden);
+  expect(await resolve(ben, reply.comment.id)).toEqual({ ok: true, resolved: true });
+  expect(await resolve(ben, mine.comment.id, false)).toEqual({ ok: true, resolved: false });
+  expect(await resolve("dashboard:ops", mine.comment.id)).toEqual({ ok: true, resolved: true });
+  expect(await resolve(who, mine.comment.id, false)).toEqual({ ok: true, resolved: false });
+  expect(await resolve("dashboard:ops", "old")).toEqual({ ok: true, resolved: true });
+  // Downgraded to viewer: no longer resolves. Deleting the first message leaves the thread to managers.
+  await store.run({ op: "access", who, id, access: { readers: [ben, "web:cy"], readerRoles: { "web:cy": "commenter" } } });
+  expect(await resolve(ben, mine.comment.id)).toEqual(forbidden);
+  await store.run({ op: "access", who, id, access: { readers: [ben, "web:cy"], readerRoles: { [ben]: "commenter", "web:cy": "commenter" } } });
+  expect((await store.run({ op: "deleteComment", id, who: ben, commentId: mine.comment.id })).ok).toBe(true);
+  expect(await resolve(ben, reply.comment.id)).toEqual(forbidden);
+  expect(await resolve(who, reply.comment.id)).toEqual({ ok: true, resolved: true });
+  // Earlier revisions' threads stay out of a non-manager's reach.
+  const own = await store.run({ ...post, id, who: ben, author: "Ben" });
+  if (!("comment" in own)) throw new Error("comment failed");
+  await store.run({ op: "revise", who, id, manifest, expected: 1 });
+  expect(await resolve(ben, own.comment.id)).toEqual(missing);
 });

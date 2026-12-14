@@ -22,10 +22,18 @@ const missing = { ok: false, error: "not_found" } as const;
 const token = (value: string) => typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 const text = (value: string, max: number) => typeof value === "string" && value.length <= max && value.trim() !== "" && !/[\p{Cc}\p{Cs}]/u.test(value.replace(/[\r\n\t]/g, ""));
 const fraction = (value: unknown) => typeof value === "number" && value >= 0 && value <= 1;
+const keys = (value: object, allowed: string[]) => Object.keys(value).every((key) => allowed.includes(key));
+/** New anchors only. Stored `design` anchors stay readable, but nobody can create one any more. */
 function validAnchor(value: Anchor) {
-  if (!isJsonObject(value) || Object.keys(value).some((key) => !["kind", "target", "x", "y", "quote"].includes(key))) return false;
+  if (!isJsonObject(value)) return false;
+  if (value.kind === "page") {
+    const { target, x, y, w, sy } = value;
+    return keys(value, ["kind", "target", "x", "y", "w", "sy"]) && target === "page" && fraction(x) && fraction(y)
+      && (w === undefined || (typeof w === "number" && Number.isFinite(w) && w > 0 && w <= 16384)) && (sy === undefined || fraction(sy));
+  }
+  if (!keys(value, ["kind", "target", "x", "y", "quote"])) return false;
   const { kind, target, x, y, quote } = value;
-  return (kind === "gallery" || kind === "design" || kind === "document") && text(target, 256) && !/[\r\n\t]/.test(target)
+  return (kind === "gallery" || kind === "document") && text(target, 256) && !/[\r\n\t]/.test(target)
     && ((x === undefined && y === undefined) || (fraction(x) && fraction(y))) && (quote === undefined || text(quote, 512));
 }
 
@@ -74,11 +82,15 @@ export async function handleComments(tx: SqlStatements, artifact: Artifact & { r
   }
   if (!token(a.commentId)) return invalid;
   if (a.op === "resolveComment") {
-    if (!manager) return forbidden;
     if (typeof a.resolved !== "boolean") return invalid;
-    const { changes } = await tx.run(`UPDATE ${COMMENTS} SET resolved = ? WHERE id = ? AND thread_id =
-      (SELECT thread_id FROM ${COMMENTS} WHERE id = ? AND comment_id = ?)`, [a.resolved ? 1 : 0, id, id, a.commentId]);
-    return changes ? { ok: true, resolved: a.resolved } : missing;
+    // The thread's author is the principal of its first message; once deleted, only managers resolve it.
+    const [thread] = await tx.query<{ thread_id: string; version: number; author: string | null }>(
+      `SELECT c.thread_id, c.version, (SELECT f.principal FROM ${COMMENTS} f WHERE f.id = c.id AND f.comment_id = c.thread_id) AS author
+       FROM ${COMMENTS} c WHERE c.id = ? AND c.comment_id = ?`, [id, a.commentId]);
+    if (!thread || (!manager && thread.version !== artifact.version)) return missing;
+    if (!manager && !(canComment && thread.author === who)) return forbidden;
+    await tx.run(`UPDATE ${COMMENTS} SET resolved = ? WHERE id = ? AND thread_id = ?`, [a.resolved ? 1 : 0, id, thread.thread_id]);
+    return { ok: true, resolved: a.resolved };
   }
   const [row] = await tx.query<{ principal: string }>(`SELECT principal FROM ${COMMENTS} WHERE id = ? AND comment_id = ? AND (? = 1 OR version = ?)`, [id, a.commentId, manager ? 1 : 0, artifact.version]);
   if (!row) return missing;

@@ -1,7 +1,6 @@
 import type { AppContext } from "@pikit/core";
 import type { ArtifactAction, BlobStore } from "@pikit/contracts";
-import { type Design, isDesign, renderDesign } from "./design.ts";
-import { type DocumentSource, isDocument, renderDocument } from "./document.ts";
+import { type DocumentV2, isDocumentV2, renderDocument } from "./document.ts";
 import type { Ask } from "./service.ts";
 import type { Manifest, Result } from "./types.ts";
 
@@ -9,9 +8,10 @@ type Save = Extract<ArtifactAction, { op: "create" | "update" }>;
 const encoder = new TextEncoder();
 const invalid = { ok: false, error: "invalid" } as const;
 
-/** Check at both boundaries: before staging bytes and before committing the private JSON. */
-export function validSource(kind: Manifest["kind"], source: unknown): source is DocumentSource | Design {
-  return kind === "document" ? isDocument(source) : kind === "design" && isDesign(source);
+/** Check at both boundaries: before staging bytes and before committing the private JSON.
+ * Only format 2 documents are saved; designs are no longer created (stored ones became html). */
+export function validSource(kind: Manifest["kind"], source: unknown): source is DocumentV2 {
+  return kind === "document" && isDocumentV2(source);
 }
 
 export async function saveStructured(action: Save, projects: string[], ask: Ask, blob: BlobStore, ctx: AppContext, audience: (who: string, id: string, ctx: AppContext) => Promise<string[]>): Promise<Result> {
@@ -27,7 +27,7 @@ export async function saveStructured(action: Save, projects: string[], ask: Ask,
     if (head.artifact.kind !== kind || !Number.isSafeInteger(action.expected) || action.expected < 1) return invalid;
     if (head.artifact.version !== action.expected) return { ok: false, error: "conflict" };
   }
-  const html = source.kind === "document" ? renderDocument(source, title) : renderDesign(source, title);
+  const html = renderDocument(source, title);
   const bytes = encoder.encode(html);
   const file = { path: "index.html", key: crypto.randomUUID(), size: bytes.length, type: "text/html; charset=utf-8" };
   const manifest = { kind, source, title, entry: file.path, files: [file] };

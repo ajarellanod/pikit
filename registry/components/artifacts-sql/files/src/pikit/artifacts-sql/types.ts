@@ -24,6 +24,8 @@ export type Artifact = Omit<Manifest, "files" | "source"> & {
   /** Only an owner sees readers or publication. Project readers see { project } for rechecks. */
   access?: Access;
   publication?: Publication;
+  /** Set by the service on a gallery's get, never stored. */
+  items?: NonNullable<ArtifactInfo["items"]>;
 };
 
 export type Revision = Pick<Artifact, "version" | "title" | "entry" | "kind"> & { createdAt: number | null; author?: string };
