@@ -1,5 +1,6 @@
 import type { AppContext } from "@pikit/core";
-import type { ArtifactAction, ArtifactGalleryItem, ArtifactInfo, ArtifactResult, Artifacts, BlobStore, Principals, ProjectStore } from "@pikit/contracts";
+import type { ArtifactAction, ArtifactGalleryItem, ArtifactInfo, ArtifactResult, Artifacts, BlobStore, JsonValue, Principals, ProjectStore } from "@pikit/contracts";
+import { isDocumentV2, replaceBlock } from "./document.ts";
 import { saveStructured } from "./editor.ts";
 import { isOperator, type Action, type Result } from "./types.ts";
 import { encodePath, type Tickets } from "./tickets.ts";
@@ -38,6 +39,10 @@ export function galleryItems(bytes: Uint8Array, paths: ReadonlySet<string>): Art
   return items;
 }
 
+/** At most this many people are offered for mentions. */
+export const MAX_PEOPLE = 50;
+const web = (principal: unknown): principal is string => typeof principal === "string" && /^web:[A-Za-z0-9_-]{1,128}$/.test(principal);
+
 /** The project index is a list of candidates only. Recheck the owning actor before disclosing even a title. */
 export function createService(deps: {
   domains: readonly string[];
@@ -67,6 +72,43 @@ export function createService(deps: {
     const result = await ask({ op: "project", id }, ctx);
     const project = result.ok && "project" in result && result.project;
     return project && await member(who, project, ctx) ? [project] : [];
+  }
+  /** Current web members of `project`, as the caller may list them; none when they no longer may. */
+  async function membersOf(who: string, project: string, ctx: AppContext): Promise<string[]> {
+    const projects = deps.projects();
+    const space = projects && await projects.locate(project, ctx);
+    if (!projects || !space) return [];
+    const caller = isOperator(who) ? { kind: "operator" as const, id: who.slice(10) } : { kind: "people" as const, principals: await identities(who, ctx) };
+    const page = await projects.members(space, { limit: 100 }, caller, ctx).catch(() => undefined);
+    return (page?.items ?? []).filter((m) => m.principal.channel === "web").map((m) => `web:${m.principal.id}`);
+  }
+  async function people(action: Extract<ArtifactAction, { op: "people" }>, projects: string[], ctx: AppContext): Promise<ArtifactResult> {
+    const found = await ask({ op: "people", who: action.who, projects, id: action.id }, ctx);
+    if (!found.ok) return found;
+    if (!("owner" in found)) throw new Error("artifacts-sql: unexpected people");
+    const candidates = [found.owner, ...found.readers, ...(found.project ? await membersOf(action.who, found.project, ctx) : [])];
+    return { ok: true, people: [...new Set(candidates.filter(web))].slice(0, MAX_PEOPLE) };
+  }
+  /** One structured update of the current head; the store marks the suggestion in the same commit. */
+  async function applySuggestion(action: Extract<ArtifactAction, { op: "applySuggestion" }>, projects: string[], ctx: AppContext): Promise<ArtifactResult> {
+    const { who, id, commentId, expected } = action;
+    if (typeof commentId !== "string" || !Number.isSafeInteger(expected) || expected < 1) return { ok: false, error: "invalid" };
+    const found = await ask({ op: "suggestion", who, projects, id, commentId }, ctx);
+    if (!found.ok) return found;
+    if (!("suggestion" in found)) throw new Error("artifacts-sql: unexpected suggestion");
+    if (found.suggestion.appliedVersion !== undefined) return { ok: false, error: "conflict" };
+    const head = await ask({ op: "source", who, projects, id }, ctx);
+    if (!head.ok) return head;
+    if (!("artifact" in head)) throw new Error("artifacts-sql: unexpected source");
+    if (head.artifact.version !== expected) return { ok: false, error: "conflict" };
+    if (head.artifact.kind !== "document" || !isDocumentV2(head.source)) return { ok: false, error: "invalid" };
+    // The block was removed since: the suggestion no longer applies to this head.
+    if (!head.source.value.some((block) => block.id === found.suggestion.target)) return { ok: false, error: "conflict" };
+    const source = replaceBlock(head.source, found.suggestion.target, found.suggestion.markdown);
+    if (!source) return { ok: false, error: "invalid" };
+    const update = { op: "update", who, id, expected, kind: "document", title: head.artifact.title, source: source as unknown as JsonValue } as const;
+    const result = await saveStructured(update, projects, ask, deps.blob(), ctx, audience, commentId);
+    return result as ArtifactResult;
   }
   async function list(action: Extract<ArtifactAction, { op: "list" }>, ctx: AppContext): Promise<ArtifactResult> {
     const { who } = action;
@@ -117,23 +159,36 @@ export function createService(deps: {
     async run(action, ctx) {
       const { who } = action;
       const operator = isOperator(who);
-      if ((!operator && (!who.startsWith("web:") || who.length === 4)) || "also" in action || "projects" in action || "operator" in action) return { ok: false, error: "invalid" };
+      if ((!operator && (!who.startsWith("web:") || who.length === 4)) || "also" in action || "projects" in action || "operator" in action ||
+          "members" in action || "apply" in action) return { ok: false, error: "invalid" };
       if ((action.op === "inventory" && !operator) || (operator && (action.op === "remove" || action.op === "list"))) return { ok: false, error: "forbidden" };
       if (action.op === "list") return list(action, ctx);
       if (action.op === "publish" && !domains.includes(action.host)) return { ok: false, error: "invalid" };
-      const projects = action.op === "get" || action.op === "source" || action.op === "update" || isCommentAction(action) ? await audience(who, action.id, ctx) : [];
+      const projects = action.op === "get" || action.op === "source" || action.op === "update" || action.op === "people" ||
+        action.op === "applySuggestion" || isCommentAction(action) ? await audience(who, action.id, ctx) : [];
       if (action.op === "access" && action.access.project !== undefined) {
         if (!await member(who, action.access.project, ctx)) return { ok: false, error: "forbidden" };
         projects.push(action.access.project);
       }
+      if (action.op === "people") return people(action, projects, ctx);
+      // Mentioned principals of a project artifact count only while they are members now.
+      const members: string[] = [];
+      if (action.op === "comment" && Array.isArray(action.mentions) && action.mentions.length <= 10) {
+        const owning = await ask({ op: "project", id: action.id }, ctx);
+        const project = owning.ok && "project" in owning ? owning.project : undefined;
+        for (const principal of new Set(action.mentions.map((m) => m?.principal))) {
+          if (project && web(principal) && principal !== who && await member(principal, project, ctx)) members.push(principal);
+        }
+      }
       const result = action.op === "create" || action.op === "update"
         ? await saveStructured(action, projects, ask, deps.blob(), ctx, audience)
-        : await ask({ ...action, projects }, ctx);
+        : action.op === "applySuggestion" ? await applySuggestion(action, projects, ctx)
+        : await ask({ ...action, projects, ...(members.length && { members }) }, ctx);
       if (!result.ok || "inventory" in result || "removed" in result || "history" in result || "restored" in result ||
           "comments" in result || "comment" in result || "resolved" in result) return result;
       if ("revision" in result && action.op === "revision") {
-        const { revision } = result;
-        return { ok: true, revision, preview: await preview(who, { id: action.id, ...revision }, ctx) };
+        const { revision, source } = result;
+        return { ok: true, revision, preview: await preview(who, { id: action.id, ...revision }, ctx), ...(source !== undefined && { source }) };
       }
       if (!("artifact" in result)) throw new Error("artifacts-sql: unexpected result");
       if (!result.artifact.owned && !result.artifact.operator) delete result.artifact.access;

@@ -7,7 +7,7 @@ import { readHistory } from "./history.ts";
 import { inventory, validFilter } from "./inventory.ts";
 import { isOperator } from "./types.ts";
 
-import { COMMENTS, commentSchema, handleComments, isCommentAction } from "./comments.ts";
+import { COMMENTS, commentSchema, handleComments, isCommentAction, markApplied, suggestionOf } from "./comments.ts";
 import { GUESTS, guestSchema } from "./guests.ts";
 
 const ITEMS = "artifacts_sql_items";
@@ -53,7 +53,20 @@ async function initialize(tx: SqlStatements) {
     await tx.run(`UPDATE ${VERSIONS} SET kind = 'html' WHERE kind = 'design'`);
     await tx.run(`INSERT INTO artifacts_sql_migrations (name) VALUES ('designs')`);
   }
+  // Autosave coalescing keeps a revision's first save time; restores are marked; comments gain
+  // mentions, suggestions and the version a suggestion was applied in.
+  if (!(await tx.query(`SELECT name FROM artifacts_sql_migrations WHERE name = 'collaboration'`)).length) {
+    await tx.run(`ALTER TABLE ${HISTORY} ADD COLUMN started_at BIGINT`);
+    await tx.run(`ALTER TABLE ${HISTORY} ADD COLUMN restored_from INTEGER`);
+    await tx.run(`ALTER TABLE ${COMMENTS} ADD COLUMN mentions TEXT`);
+    await tx.run(`ALTER TABLE ${COMMENTS} ADD COLUMN suggestion TEXT`);
+    await tx.run(`ALTER TABLE ${COMMENTS} ADD COLUMN applied_version INTEGER`);
+    await tx.run(`INSERT INTO artifacts_sql_migrations (name) VALUES ('collaboration')`);
+  }
 }
+
+/** Same author, same document revision, for at most this long after its first save. */
+export const COALESCE_WINDOW = 10 * 60_000;
 
 const isRole = (role: unknown): role is Role => role === "viewer" || role === "commenter" || role === "editor";
 const invalid = { ok: false, error: "invalid" } as const;
@@ -86,13 +99,10 @@ function complete(m: Manifest): boolean {
   return paths.has(m.entry) && bytes <= 500 * 1024 * 1024;
 }
 
-async function append(tx: SqlStatements, id: string, n: number, m: Manifest, now: number, owner: string): Promise<void> {
-  await tx.run(`INSERT INTO ${VERSIONS} (id, version, title, kind, entry) VALUES (?, ?, ?, ?, ?)`, [id, n, m.title, m.kind, m.entry]);
-  if (m.source !== undefined) await tx.run(`INSERT INTO ${SOURCES} (id, version, source) VALUES (?, ?, ?)`, [id, n, JSON.stringify(m.source)]);
-  await tx.run(`INSERT INTO ${HISTORY} (id, version, created_at, author) VALUES (?, ?, ?, ?)`, [id, n, now, owner]);
+async function insertFiles(tx: SqlStatements, id: string, n: number, files: ArtifactFile[]): Promise<void> {
   // Seven bindings per file, at most 100 per statement on a Durable Object.
-  for (let i = 0; i < m.files.length; i += 14) {
-    const batch = m.files.slice(i, i + 14);
+  for (let i = 0; i < files.length; i += 14) {
+    const batch = files.slice(i, i + 14);
     const values = batch.map(() => "(?, ?, ?, ?, ?, ?, ?)").join(",");
     const { changes } = await tx.run(
       `INSERT INTO ${FILES} (id, version, position, path, key, size, type) VALUES ${values}`,
@@ -100,9 +110,43 @@ async function append(tx: SqlStatements, id: string, n: number, m: Manifest, now
     );
     if (changes !== batch.length) throw new Error("artifacts-sql: incomplete file batch");
   }
+}
+
+async function append(tx: SqlStatements, id: string, n: number, m: Manifest, now: number, owner: string, restoredFrom?: number): Promise<void> {
+  await tx.run(`INSERT INTO ${VERSIONS} (id, version, title, kind, entry) VALUES (?, ?, ?, ?, ?)`, [id, n, m.title, m.kind, m.entry]);
+  if (m.source !== undefined) await tx.run(`INSERT INTO ${SOURCES} (id, version, source) VALUES (?, ?, ?)`, [id, n, JSON.stringify(m.source)]);
+  await tx.run(`INSERT INTO ${HISTORY} (id, version, created_at, author, started_at, restored_from) VALUES (?, ?, ?, ?, ?, ?)`,
+    [id, n, now, owner, now, restoredFrom ?? null]);
+  await insertFiles(tx, id, n, m.files);
   // The head only moves once all the rows exist. Publication is a separate pointer.
   if (n === 1) await tx.run(`INSERT INTO ${ITEMS} (id, owner, version, created_at, updated_at) VALUES (?, ?, 1, ?, ?)`, [id, owner, now, now]);
   else await tx.run(`UPDATE ${ITEMS} SET version = ?, updated_at = ? WHERE id = ?`, [n, now, id]);
+}
+
+/** Whether a structured save by `who` may replace head `n` in place. Never a revision anyone else can
+ * be looking at by its number: v1, a restore, a publication's pin, a guest's invitation, a commented one. */
+async function coalescible(tx: SqlStatements, id: string, n: number, who: string, now: number): Promise<boolean> {
+  if (n === 1) return false;
+  const rows = await tx.query(
+    `SELECT 1 AS yes FROM ${HISTORY} h JOIN ${ITEMS} a ON a.id = h.id AND a.version = h.version
+     WHERE h.id = ? AND h.version = ? AND h.author = ? AND h.restored_from IS NULL AND COALESCE(h.started_at, h.created_at) >= ?
+       AND EXISTS (SELECT 1 FROM ${SOURCES} s WHERE s.id = h.id AND s.version = h.version)
+       AND NOT (a.pinned IS NOT NULL AND a.pinned = h.version AND a.token IS NOT NULL AND (a.expires_at IS NULL OR a.expires_at > ?))
+       AND NOT EXISTS (SELECT 1 FROM ${COMMENTS} c WHERE c.id = h.id AND c.version = h.version)
+       AND NOT EXISTS (SELECT 1 FROM ${GUESTS} g WHERE g.id = h.id AND g.version = h.version AND g.state != 'closed' AND g.expires_at > ?)`,
+    [id, n, who, now - COALESCE_WINDOW, now, now],
+  );
+  return rows.length > 0;
+}
+
+/** Overwrite head `n` with a new render. Its old blob keys are dropped from the index, never reused. */
+async function replace(tx: SqlStatements, id: string, n: number, m: Manifest, now: number): Promise<void> {
+  await tx.run(`UPDATE ${VERSIONS} SET title = ?, kind = ?, entry = ? WHERE id = ? AND version = ?`, [m.title, m.kind, m.entry, id, n]);
+  await tx.run(`UPDATE ${SOURCES} SET source = ? WHERE id = ? AND version = ?`, [JSON.stringify(m.source), id, n]);
+  await tx.run(`DELETE FROM ${FILES} WHERE id = ? AND version = ?`, [id, n]);
+  await insertFiles(tx, id, n, m.files);
+  await tx.run(`UPDATE ${HISTORY} SET created_at = ? WHERE id = ? AND version = ?`, [now, id, n]);
+  await tx.run(`UPDATE ${ITEMS} SET updated_at = ? WHERE id = ?`, [now, id]);
 }
 
 async function sourceOf(tx: SqlStatements, id: string, version: number): Promise<JsonValue | undefined> {
@@ -235,10 +279,10 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
   }
   const id = a.op === "create" ? random() : a.id;
   if (!text(id)) return invalid;
-  const updated = async (): Promise<Result> => {
+  const updated = async (coalesced?: boolean): Promise<Result> => {
     const [artifact] = await visible(tx, a, now, id);
     if (!artifact) throw new Error("artifacts-sql: missing head after write");
-    return { ok: true, artifact };
+    return { ok: true, artifact, ...(coalesced !== undefined && { coalesced }) };
   };
   if (a.op === "create") {
     if (!complete(a.manifest) || (a.assistant !== undefined && !text(a.assistant))) return invalid;
@@ -251,6 +295,16 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
   const manager = artifact.owned || artifact.operator === true;
   if (isCommentAction(a)) return handleComments(tx, artifact, a, now);
   if (a.op === "get") return { ok: true, artifact };
+  if (a.op === "people") {
+    const [row] = await tx.query<{ owner: string; project: string | null }>(`SELECT owner, project FROM ${ITEMS} WHERE id = ?`, [id]);
+    const readers = await tx.query<{ principal: string }>(`SELECT principal FROM ${READERS} WHERE id = ? ORDER BY principal LIMIT 100`, [id]);
+    return { ok: true, owner: row!.owner, readers: readers.map((r) => r.principal), ...(row!.project !== null && { project: row!.project }) };
+  }
+  if (a.op === "suggestion") {
+    if (!manager && artifact.role !== "editor") return forbidden;
+    const found = await suggestionOf(tx, artifact, a.commentId, manager);
+    return "error" in found ? found : { ok: true, suggestion: found };
+  }
   if (a.op === "source") {
     if (!manager && artifact.role !== "editor") return forbidden;
     const source = await sourceOf(tx, id, artifact.version);
@@ -272,23 +326,39 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
       return readHistory(tx, artifact, a);
     }
     if (!version(a.version)) return invalid;
-    if (a.op === "revision") return readHistory(tx, artifact, a);
+    if (a.op === "revision") {
+      const result = await readHistory(tx, artifact, a);
+      if (!result.ok || !("revision" in result)) return result;
+      // Owners and operators only (checked above): the private source, for comparing revisions.
+      const source = await sourceOf(tx, id, a.version);
+      return source === undefined ? result : { ...result, source };
+    }
     if (!version(a.expected) || !version(a.expected + 1)) return invalid;
     if (artifact.version !== a.expected) return { ok: false, error: "conflict" };
     if (a.version >= artifact.version) return invalid;
     const manifest = await manifestOf(tx, id, a.version, true);
     if (!manifest || !complete(manifest)) return missing;
-    await append(tx, id, a.expected + 1, manifest, now, a.who);
+    await append(tx, id, a.expected + 1, manifest, now, a.who, a.version);
     return { ok: true, restored: a.expected + 1 };
   }
   if (!manager && !(a.op === "revise" && artifact.role === "editor")) return forbidden;
   switch (a.op) {
-    case "revise":
+    case "revise": {
       if (!version(a.expected) || !version(a.expected + 1) || !complete(a.manifest)) return invalid;
       if (artifact.kind !== a.manifest.kind && (a.manifest.source !== undefined || artifact.kind === "document")) return invalid;
+      if (a.apply !== undefined && a.manifest.source === undefined) return invalid;
       if (artifact.version !== a.expected) return { ok: false, error: "conflict" };
-      await append(tx, id, a.expected + 1, a.manifest, now, a.who);
-      break;
+      const suggestion = a.apply === undefined ? undefined : await suggestionOf(tx, artifact, a.apply, manager);
+      if (suggestion && "error" in suggestion) return suggestion;
+      if (suggestion?.appliedVersion !== undefined) return { ok: false, error: "conflict" };
+      // Only structured saves coalesce; uploads always append.
+      const coalesced = a.manifest.source !== undefined && await coalescible(tx, id, a.expected, a.who, now);
+      const n = coalesced ? a.expected : a.expected + 1;
+      if (coalesced) await replace(tx, id, n, a.manifest, now);
+      else await append(tx, id, n, a.manifest, now, a.who);
+      if (a.apply !== undefined) await markApplied(tx, id, a.apply, n);
+      return updated(coalesced);
+    }
     case "access": {
       if (!isJsonObject(a.access) || Object.keys(a.access).some((k) => !["readers", "readerRoles", "project", "projectRole"].includes(k))) return invalid;
       const { project, projectRole, readers = [], readerRoles } = a.access;
