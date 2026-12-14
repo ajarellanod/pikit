@@ -86,7 +86,7 @@ test("only owners can list, preview or restore old versions; previously issued r
   const { id, original } = await twoVersions();
   const tickets = await createTickets("x".repeat(32), host);
   const deps = { ask: run, domains: [host], tickets: () => tickets };
-  const { service, audience } = createService({ ...deps, projects: () => undefined, principals: () => undefined });
+  const { service, audience } = createService({ ...deps, blob: () => { throw new Error("unexpected blob access"); }, projects: () => undefined, principals: () => undefined });
   let now = Date.now();
   const ctx = { clock: { now: () => now } } as AppContext;
   const blob = { getStream: async (key: string) => ({ body: new Response(key).body, size: key.length }) } as BlobStore;

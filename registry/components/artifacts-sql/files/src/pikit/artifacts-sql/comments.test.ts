@@ -70,7 +70,7 @@ test("current project membership is checked on every operation and old revisions
   const first = await start();
   let member = true;
   const projects = { locate: async () => "space", get: async () => member ? { id: "team" } : undefined } as unknown as ProjectStore;
-  const { service } = createService({ ask: store.run, domains: [], projects: () => projects, principals: () => undefined, tickets: () => { throw new Error("no preview"); } });
+  const { service } = createService({ ask: store.run, domains: [], blob: () => { throw new Error("unexpected blob access"); }, projects: () => projects, principals: () => undefined, tickets: () => { throw new Error("no preview"); } });
   const run = (action: ArtifactAction) => service.run(action, {} as AppContext);
   expect((await run({ op: "access", id, who, access: { project: "team" } })).ok).toBe(true);
   const reader = { op: "comments", id, who: ben } as const;

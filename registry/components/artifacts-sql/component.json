@@ -24,8 +24,8 @@
     "capabilities": [
       "projects",
       "principals",
-      "workspace",
-      "email.send"
+      "email.send",
+      "workspace"
     ]
   },
   "provides": [
@@ -59,8 +59,8 @@
       "optional": [
         "projects",
         "principals",
-        "workspace",
-        "email.send"
+        "email.send",
+        "workspace"
       ]
     },
     "worker": {
@@ -81,8 +81,8 @@
   },
   "replay": {
     "tools": {
-      "artifact_save": "unsafe",
-      "artifact_edit": "unsafe"
+      "artifact_edit": "unsafe",
+      "artifact_save": "unsafe"
     }
   },
   "dependencies": {
