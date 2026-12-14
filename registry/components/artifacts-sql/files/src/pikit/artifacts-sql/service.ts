@@ -23,7 +23,7 @@ const size = (value: unknown) => value === undefined || (Number.isSafeInteger(va
 export function galleryItems(bytes: Uint8Array, paths: ReadonlySet<string>): ArtifactGalleryItem[] | undefined {
   if (bytes.length > MAX_GALLERY_BYTES) return;
   let data: unknown;
-  try { data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); } catch { return; }
+  try { data = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes)); } catch { return; }
   if (data === null || typeof data !== "object" || Array.isArray(data) || !Array.isArray((data as { items?: unknown }).items)) return;
   const list = (data as { items: unknown[] }).items;
   if (list.length > 500) return;
