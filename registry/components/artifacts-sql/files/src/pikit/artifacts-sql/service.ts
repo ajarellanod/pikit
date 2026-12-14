@@ -123,7 +123,14 @@ export function createService(deps: {
     const { who } = action;
     const projects = deps.projects();
     const candidates: string[] = [];
-    if (projects) {
+    const checked = new Map<string, boolean>();
+    if (action.project !== undefined) {
+      // One project: membership in it alone, never the caller's whole project list.
+      if (typeof action.project !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(action.project)) return { ok: false, error: "invalid" };
+      const current = await member(who, action.project, ctx);
+      checked.set(action.project, current);
+      if (current) candidates.push(action.project);
+    } else if (projects) {
       const principals = await identities(who, ctx);
       let cursor: string | undefined;
       do {
@@ -135,7 +142,6 @@ export function createService(deps: {
     const result = await ask({ ...action, projects: candidates.slice(0, 500) }, ctx);
     if (!result.ok) return result;
     if (!("artifacts" in result)) throw new Error("artifacts-sql: unexpected list");
-    const checked = new Map<string, boolean>();
     const artifacts = [];
     for (const item of result.artifacts) {
       const project = item.access?.project;

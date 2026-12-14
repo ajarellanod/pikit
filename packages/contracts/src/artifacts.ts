@@ -123,8 +123,9 @@ export type ArtifactAction = { who: string } & (
   | { op: "resolveComment"; id: string; commentId: string; resolved: boolean }
   | { op: "deleteComment"; id: string; commentId: string }
   /** `q`: case-insensitive (ASCII) literal title substring. `owner`: `me` owned, `shared` shared with the caller.
-   * `sort`: `updated` (default) and `created` newest first, `title` A to Z. Filters apply before paging. */
-  | { op: "list"; limit?: number; offset?: number; q?: string; kind?: ArtifactInfo["kind"]; owner?: "me" | "shared"; sort?: "updated" | "created" | "title" }
+   * `sort`: `updated` (default) and `created` newest first, `title` A to Z. `project`: only those shared with
+   * that project that the caller may read (owned, named, or as a current member). Filters apply before paging. */
+  | { op: "list"; limit?: number; offset?: number; q?: string; kind?: ArtifactInfo["kind"]; owner?: "me" | "shared"; sort?: "updated" | "created" | "title"; project?: string }
   /** Only editors and owners may fetch the editable head. Source never enters the published bundle. */
   | { op: "source"; id: string }
   /** `project`: trusted, from the conversation (never a model or a page). The caller must be a current

@@ -75,13 +75,16 @@ const SEARCH_PAGE = 50;
 export const KINDS = ["html", "gallery", "document"] as const;
 const SORTS = ["updated", "created", "title"] as const;
 
-/** Library filters: `q` (title substring), `kind`, `owner=me|shared`, `sort=updated|created|title`. */
+/** Library filters: `q` (title substring), `kind`, `owner=me|shared`, `sort=updated|created|title`, `project`
+ * (only those shared with that project; the service checks membership). */
 function listQueryOf(request: Request) {
   const params = new URL(request.url).searchParams;
   const q = params.get("q")?.trim();
   const kind = params.get("kind");
   const owner = params.get("owner");
   const sort = params.get("sort");
+  const project = params.get("project");
+  if (project !== null && !/^[A-Za-z0-9_-]{1,128}$/.test(project)) throw new Refused(400, "invalid_request", "project is a project id");
   if ((q !== undefined && (q.length > 256 || /[\p{Cc}\p{Cs}]/u.test(q))) || (kind !== null && !(KINDS as readonly string[]).includes(kind)) ||
       (owner !== null && owner !== "me" && owner !== "shared") || (sort !== null && !(SORTS as readonly string[]).includes(sort))) {
     throw new Refused(400, "invalid_request", "q is at most 256 characters; kind html, gallery or document; owner me or shared; sort updated, created or title");
@@ -89,6 +92,7 @@ function listQueryOf(request: Request) {
   return {
     ...(q && { q }), ...(kind !== null && { kind: kind as (typeof KINDS)[number] }),
     ...(owner !== null && { owner: owner as "me" | "shared" }), ...(sort !== null && { sort: sort as (typeof SORTS)[number] }),
+    ...(project !== null && { project }),
   };
 }
 
@@ -388,7 +392,7 @@ export function serviceOf(artifacts: () => Artifacts | undefined): Artifacts {
 }
 
 /** A stored access request, for telling the owner (never the requester): `requester` and `name` are who asked. */
-export type ArtifactAccessNotice = { id: string; title: string; owner: string; requester: string; name: string };
+export type ArtifactAccessNotice = { id: string; title: string; owner: string; requester: string; name: string; message?: string };
 
 export function provideArtifactRoutes(pikit: Pikit, options: {
   accounts(): Accounts; artifacts(): Artifacts | undefined;
@@ -411,7 +415,7 @@ export function provideArtifactRoutes(pikit: Pikit, options: {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return json(202, { ok: true });
     const result = await run(service, { op: "requestAccess", who, id, ...(message && { message }) }, ctx);
     if ("notify" in result && result.notify && options.onAccessRequest) {
-      await options.onAccessRequest({ id, title: result.notify.title, owner: result.notify.owner, requester: who, name: author }, ctx)
+      await options.onAccessRequest({ id, title: result.notify.title, owner: result.notify.owner, requester: who, name: author, ...(message && { message }) }, ctx)
         .catch((error: unknown) => ctx.logger.warn("channel-web: an access request's owner could not be told", { error: error instanceof Error ? error.message : String(error) }));
     }
     return json(202, { ok: true });

@@ -24,12 +24,13 @@ const thumbnailSql = `v.kind != 'document' AND EXISTS (SELECT 1 FROM ${FILES} t 
   AND t.size <= ${MAX_THUMBNAIL_BYTES} AND (${THUMBNAILS.map(({ path, type }) => `(t.path = '${path}' AND t.type = '${type}')`).join(" OR ")}))`;
 const EXCERPT = 160;
 
-export type ListQuery = Pick<Extract<Action, { op: "list" }>, "q" | "kind" | "owner" | "sort">;
+export type ListQuery = Pick<Extract<Action, { op: "list" }>, "q" | "kind" | "owner" | "sort" | "project">;
 const SORTS = { updated: "a.updated_at DESC, a.id", created: "a.created_at DESC, a.id", title: "lower(v.title), v.title, a.id" } as const;
 
 export function validQuery(a: ListQuery): boolean {
-  const { q, kind, owner, sort } = a;
+  const { q, kind, owner, sort, project } = a;
   return (q === undefined || (typeof q === "string" && q.length >= 1 && q.length <= 256 && !/[\p{Cc}\p{Cs}]/u.test(q))) &&
+    (project === undefined || (typeof project === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(project))) &&
     (kind === undefined || kind === "html" || kind === "gallery" || kind === "document") &&
     (owner === undefined || owner === "me" || owner === "shared") &&
     (sort === undefined || Object.hasOwn(SORTS, sort));
@@ -108,6 +109,8 @@ export async function visible(tx: SqlStatements, caller: Identity, now: number, 
     filterParams.push(query.q);
   }
   if (query.kind !== undefined) { filters.push("v.kind = ?"); filterParams.push(query.kind); }
+  // Only that project's artifacts; readable as for any page (owned, named, or a member given in `projects`).
+  if (query.project !== undefined) { filters.push("a.project = ?"); filterParams.push(query.project); }
   if (query.owner === "me") filters.push("a.owner IN (SELECT p FROM me)");
   if (query.owner === "shared") filters.push("a.owner NOT IN (SELECT p FROM me)");
   if (id !== undefined) { filters.push("a.id = ?"); filterParams.push(id); }

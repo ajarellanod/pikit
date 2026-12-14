@@ -442,7 +442,8 @@ relative to `/chat/api/artifacts` except guest redemption. Only redemption works
 Writes require `x-pikit-chat: 1`.
 
 - **Library:** `GET` lists work (`limit`, `offset`, and filters applied before paging: `q` title
-  substring, `kind` `html|gallery|document`, `owner` `me|shared`, `sort` `updated|created|title`;
+  substring, `kind` `html|gallery|document`, `owner` `me|shared`, `sort` `updated|created|title`,
+  `project` (a project id: only those shared with it that the caller may read, membership checked);
   items may carry `excerpt`, `count`, `thumbnail: true` and `assistant`, the creating agent); `GET /:id`
   opens it. When the caller cannot read it, or it does not exist (the same answer), `GET /:id` is `404`
   `{error: "not_found", message, canRequest: true}`.
@@ -475,7 +476,7 @@ Writes require `x-pikit-chat: 1`.
 - **Access requests:** `POST /:id/request-access` with `{message?}` (at most 500 characters, plain
   text) is always `202 {ok: true}` for a well-formed request: it never says whether the artifact
   exists, is already readable or was asked for. Only a stored request calls the optional
-  `onAccessRequest({id, title, owner, requester, name}, ctx)` of `provideArtifactRoutes` (to tell the
+  `onAccessRequest({id, title, owner, requester, name, message?}, ctx)` of `provideArtifactRoutes` (to tell the
   owner; failures are logged). The owner's `GET /:id` has `pendingRequests` (a number);
   `GET /:id/requests` lists them as `{requests: [{id, principal, name, email?, message?, createdAt}]}`
   and `POST /:id/requests/:request` with `{approve, role?}` (`viewer`, `commenter` or `editor`, approval

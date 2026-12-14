@@ -137,6 +137,11 @@ test("only a stored request tells the owner, through the channel's hook; its fai
   });
   for (const id of ["draft", "other"]) expect(await (await ask(id)).json()).toEqual({ ok: true });
   expect(notices).toEqual([{ id: "draft", title: "Draft", owner: "web:ana", requester: "web:ben", name: "Ben" }]);
+  notices.length = 0;
+  await app.fetch(`${ROOT}/draft/request-access`, {
+    method: "POST", headers: { ...FakeAccounts.session("ben"), [CHAT_CLIENT_HEADER]: "1", origin: "http://pikit.test" }, body: JSON.stringify({ message: "  may I?\n " }),
+  });
+  expect(notices).toEqual([{ id: "draft", title: "Draft", owner: "web:ana", requester: "web:ben", name: "Ben", message: "may I?" }]);
   fail = true;
   const failed = await ask("draft");
   expect(failed.status).toBe(202);

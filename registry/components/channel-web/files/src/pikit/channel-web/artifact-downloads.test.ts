@@ -66,7 +66,10 @@ test("the library list passes validated filters and shows excerpt, count and thu
   calls.length = 0;
   expect((await send("?q=%20%20")).status).toBe(200);
   expect(calls).toEqual([{ op: "list", who: "web:ana", limit: 50, offset: 0 }]);
-  for (const query of ["kind=design", "owner=all", "sort=size", `q=${"x".repeat(257)}`, "q=a%00b"]) expect((await send(`?${query}`)).status).toBe(400);
+  calls.length = 0;
+  expect((await send("?project=team_1&owner=me")).status).toBe(200);
+  expect(calls).toEqual([{ op: "list", who: "web:ana", limit: 50, offset: 0, owner: "me", project: "team_1" }]);
+  for (const query of ["kind=design", "owner=all", "sort=size", `q=${"x".repeat(257)}`, "q=a%00b", "project=", "project=a%20b", `project=${"p".repeat(129)}`]) expect((await send(`?${query}`)).status).toBe(400);
 });
 
 test("downloads need a session, validate their query and are private attachments with a safe filename", async () => {

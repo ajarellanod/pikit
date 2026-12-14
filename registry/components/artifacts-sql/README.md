@@ -54,7 +54,8 @@ update time, deleted with the artifact).
 A bundle-root `thumbnail.jpg`, `thumbnail.png` or `thumbnail.webp` of that type and at most 512 KiB
 makes `thumbnail: true` on list and detail; `artifact_save` records it like any other file, so a
 sandbox screenshot written there before saving is enough. `list-query.ts` holds the read predicate and
-the library filters (`q` is an `instr` on `lower(title)`: literal, ASCII case-insensitive), within the
+the library filters (`q` is an `instr` on `lower(title)`: literal, ASCII case-insensitive; `project` is
+`a.project = ?`, the service asking membership in that project only), within the
 100-binding limit; `downloads.ts` the stored ZIP writer and Markdown/HTML exports; `thumbnails.ts` the
 image lookup.
 
