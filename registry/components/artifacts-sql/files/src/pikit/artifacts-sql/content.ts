@@ -31,7 +31,7 @@ export function contentRoute(options: {
     const viewer = mode === "v" && host === options.domains[0] ? await options.tickets().open(token, ctx.clock.now()) : undefined;
     if (mode === "v" && !viewer) return missing();
     const result = viewer
-      ? await options.ask({ op: "resolve", ...viewer, path, projects: await options.audience(viewer.who, viewer.id, ctx) }, ctx)
+      ? await options.ask({ op: "resolve", ...viewer, path, ...("who" in viewer && { projects: await options.audience(viewer.who, viewer.id, ctx) }) }, ctx)
       : await options.ask({ op: "resolve", host, token, path }, ctx);
     if (!result.ok || !("file" in result)) return missing();
     const file = result.file;

@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { Button } from "@/components/bui/Button";
 import { Field } from "@/components/bui/Field";
 import { Dialog } from "@/components/chat/dialog";
+import { ArtifactGuestShare } from "./artifact-guest";
 import { FormNote } from "@/components/chat/field";
 import { type ArtifactDetail, type ArtifactRole, accessOf, artifactPath } from "@/lib/artifacts";
 import { request } from "@/lib/client";
@@ -139,6 +140,7 @@ export function ArtifactShare({ detail, loading, reload, close }: { detail: Arti
           <Button type="submit" variant="primary" disabled={busy || !changed || (audience === "project" && !member)}>Save access</Button>
         </div>
       </form>
+      <ArtifactGuestShare id={artifact.id} version={artifact.version} />
       <section className="flex flex-col gap-3 border-t border-line pt-4">
         <h3 className="flex items-center gap-2 text-[14px] font-semibold"><Globe width={16} height={16} aria-hidden /> Public link</h3>
         <p className="text-[13px] text-ink-2">Anyone with the link can view the published version without signing in. Later edits and chat access changes don’t affect it.</p>

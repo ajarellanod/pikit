@@ -1,7 +1,7 @@
 /** Private previews are on a cookieless host. The URL grants temporary access to one revision;
  * every fetch, including subresources, also checks that the viewer still has access. No user ids in the URL. */
 export const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
-type Viewer = { id: string; version: number; who: string };
+type Viewer = { id: string; version: number } & ({ who: string } | { guest: string });
 export type Tickets = Awaited<ReturnType<typeof createTickets>>;
 
 export async function createTickets(secret: string, host: string) {
@@ -21,8 +21,8 @@ export async function createTickets(secret: string, host: string) {
       try {
         const bytes = Uint8Array.from(atob(token.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
         const decoded = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.slice(0, 12) }, key, bytes.slice(12));
-        const { who, id, version, expires } = JSON.parse(new TextDecoder().decode(decoded));
-        if (expires > now) return { who, id, version };
+        const { who, guest, id, version, expires } = JSON.parse(new TextDecoder().decode(decoded));
+        if (expires > now) return guest === undefined ? { who, id, version } : { guest, id, version };
       } catch { /* Invalid or superseded key: same answer as a missing preview. */ }
       return;
     },

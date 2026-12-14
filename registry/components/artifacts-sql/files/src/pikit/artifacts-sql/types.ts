@@ -41,6 +41,7 @@ export type Action =
   | (Identity & { op: "files"; id: string; version: number })
   // No path (or "") means the pinned version's entry. Never return the key to the browser.
   | (Identity & { op: "resolve"; id: string; version: number; path?: string })
+  | { op: "resolve"; guest: string; id: string; version: number; path?: string }
   | { op: "resolve"; host: string; token: string; path?: string };
 
 export type Result =

@@ -5,6 +5,7 @@ import type { Action, Artifact, ArtifactFile, Identity, Manifest, Result, Role }
 import { readHistory } from "./history.ts";
 
 import { COMMENTS, commentSchema, handleComments, isCommentAction } from "./comments.ts";
+import { GUESTS, guestSchema } from "./guests.ts";
 
 const ITEMS = "artifacts_sql_items";
 const VERSIONS = "artifacts_sql_versions";
@@ -14,6 +15,7 @@ const SOURCES = "artifacts_sql_sources";
 const READERS = "artifacts_sql_readers";
 const schema = [
   commentSchema,
+  ...guestSchema,
   `CREATE TABLE IF NOT EXISTS ${ITEMS} (id TEXT PRIMARY KEY, owner TEXT NOT NULL, version INTEGER NOT NULL,
     created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, project TEXT, host TEXT, token TEXT UNIQUE, pinned INTEGER, expires_at BIGINT)`,
   `CREATE INDEX IF NOT EXISTS ${ITEMS}_owner ON ${ITEMS} (owner)`,
@@ -164,7 +166,14 @@ async function resolve(tx: SqlStatements, a: Extract<Action, { op: "resolve" }>,
   const requested = a.path || null;
   const select = `SELECT f.path, f.key, f.size, f.type FROM ${FILES} f JOIN ${VERSIONS} v ON v.id = f.id AND v.version = f.version`;
   let file: ArtifactFile | undefined;
-  if ("host" in a || "token" in a) {
+  if ("guest" in a) {
+    if ("who" in a || "host" in a || "token" in a || !text(a.guest) || !text(a.id) || !version(a.version)) return invalid;
+    [file] = await tx.query<ArtifactFile>(
+      `${select} JOIN ${GUESTS} g ON g.id = f.id AND g.version = f.version JOIN ${ITEMS} a ON a.id = g.id AND a.owner = g.owner
+       WHERE g.invitation = ? AND g.state = 'open' AND g.expires_at > ? AND f.id = ? AND f.version = ? AND f.path = COALESCE(?, v.entry)`,
+      [a.guest, now, a.id, a.version, requested],
+    );
+  } else if ("host" in a || "token" in a) {
     if (!("host" in a) || "who" in a || "id" in a || "version" in a || !host(a.host) || !text(a.token)) return invalid;
     [file] = await tx.query<ArtifactFile>(
       `${select} JOIN ${ITEMS} a ON a.id = f.id AND a.pinned = f.version
@@ -194,7 +203,7 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
     const [row] = await tx.query<{ project: string | null }>(`SELECT project FROM ${ITEMS} WHERE id = ?`, [a.id]);
     return row?.project ? { ok: true, project: row.project } : { ok: true };
   }
-  if (a.op === "resolve" && "host" in a) return resolve(tx, a, now);
+  if (a.op === "resolve" && ("host" in a || "guest" in a)) return resolve(tx, a, now);
   if (!text(a.who) || (a.also !== undefined && !ids(a.also, 15)) || (a.projects !== undefined && !ids(a.projects, 500))) return invalid;
   if (a.op === "list") {
     const { limit = 50, offset = 0 } = a;
@@ -297,14 +306,13 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
 
 export function createArtifactStore(db: SqlDatabase) {
   let ready = false;
-  return {
-    async run(action: Action): Promise<Result> {
-      const result = await db.transaction(async (tx) => {
+  async function transaction<T>(work: (tx: SqlStatements) => Promise<T>): Promise<T> {
+    const result = await db.transaction(async (tx) => {
         if (!ready) await initialize(tx);
-        return execute(tx, action);
-      });
-      ready = true;
-      return result;
-    },
-  };
+      return work(tx);
+    });
+    ready = true;
+    return result;
+  }
+  return { transaction, run: (action: Action) => transaction((tx) => execute(tx, action)) };
 }

@@ -2,7 +2,7 @@
   "$schema": "../../schema/component.schema.json",
   "name": "artifacts-sql",
   "version": "0.0.1",
-  "description": "Private, versioned HTML artifacts and galleries from a workspace, shared with named readers or a project, with revocable publication on isolated content hosts.",
+  "description": "Versioned HTML, galleries, documents and designs with private collaboration and revocable publication on isolated hosts.",
   "targets": [
     "server",
     "durable"
@@ -24,7 +24,8 @@
     "capabilities": [
       "projects",
       "principals",
-      "workspace"
+      "workspace",
+      "email.send"
     ]
   },
   "provides": [
@@ -58,7 +59,8 @@
       "optional": [
         "projects",
         "principals",
-        "workspace"
+        "workspace",
+        "email.send"
       ]
     },
     "worker": {
@@ -79,7 +81,8 @@
   },
   "replay": {
     "tools": {
-      "artifact_save": "unsafe"
+      "artifact_save": "unsafe",
+      "artifact_edit": "unsafe"
     }
   },
   "dependencies": {
