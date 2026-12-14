@@ -4,7 +4,7 @@ import type { AppContext, Pikit } from "@pikit/core";
 import type { ArtifactAction, ArtifactInfo, ArtifactResult, Artifacts } from "@pikit/contracts";
 import Type from "typebox";
 import type { Accounts } from "./accounts/types.ts";
-import { provideArtifactComments } from "./artifact-comments.ts";
+import { displayName, provideArtifactComments } from "./artifact-comments.ts";
 import { provideArtifactDownloads } from "./artifact-downloads.ts";
 import { provideGuestRoutes } from "./artifact-guests.ts";
 import { API, bodyOf, checked, json, pageOf, Refused, userRoutes } from "./routes.ts";
@@ -49,9 +49,11 @@ function versionOf(raw: string) {
   return checked(Version, Number(raw));
 }
 
-function revisionOf({ version, createdAt, title, kind, entry, author }: Extract<ArtifactResult, { revision: unknown }>["revision"]) {
-  return { version, createdAt, title, kind, entry, author };
+function revisionOf({ version, createdAt, title, kind, entry, author, restoredFrom }: Extract<ArtifactResult, { revision: unknown }>["revision"]) {
+  return { version, createdAt, title, kind, entry, author, ...(restoredFrom !== undefined && { restoredFrom }) };
 }
+/** At most this many accounts are looked up for the mention picker. */
+const MAX_PEOPLE = 50;
 
 const KINDS = ["html", "gallery", "document"] as const;
 const SORTS = ["updated", "created", "title"] as const;
@@ -162,9 +164,28 @@ export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accou
     const { title, kind, source, expected } = checked(Update, await bodyOf(request, EDIT_BODY));
     const result = await run(service, { op: "update", who, id: idOf(request), expected, title, kind, source }, ctx);
     if (!("artifact" in result)) throw new Error("artifacts: expected a revision");
-    return json(200, { artifact: shown(result.artifact) });
+    // A coalesced autosave keeps the version number: the head's content changed in place.
+    return json(200, { artifact: shown(result.artifact), coalesced: result.coalesced === true });
   });
-  provideArtifactComments(user, { forUser, idOf, run });
+  provideArtifactComments(user, {
+    forUser, idOf, run, shown: (info) => shown(info),
+    account: (userId, ctx) => account(options.accounts(), "id", userId, ctx),
+  });
+
+  // Who may be mentioned: any signed-in reader asks; emails only for the owner.
+  user(`GET ${ROOT}/:id/people`, async (request, ctx, me) => {
+    const { service, who } = forUser(me.id);
+    const id = idOf(request);
+    const info = await get(service, who, id, ctx);
+    const result = await run(service, { op: "people", who, id }, ctx);
+    if (!("people" in result)) throw new Error("artifacts: expected people");
+    const found = await Promise.all(result.people.filter((principal) => principal !== who && principal.startsWith("web:")).slice(0, MAX_PEOPLE)
+      .map(async (principal) => ({ principal, user: await account(options.accounts(), "id", principal.slice(4), ctx) })));
+    const people = found.flatMap(({ principal, user }) => user ? [{
+      id: principal, name: displayName(user) ?? "Collaborator", ...(info.owned && { email: user.email.toLowerCase() }),
+    }] : []);
+    return json(200, { people });
+  });
   provideArtifactDownloads(user, { forUser, idOf });
 
   user(`GET ${ROOT}`, async (request, ctx, me) => {
@@ -200,7 +221,8 @@ export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accou
     const version = versionOf(new URL(request.url).pathname.split("/")[6] ?? "");
     const result = await run(service, { op: "revision", who, id: idOf(request), version }, ctx);
     if (!("revision" in result)) throw new Error("artifacts: expected revision");
-    return json(200, { revision: revisionOf(result.revision), preview: result.preview });
+    // Owner or operator only (the provider refuses others): the source, to show changes.
+    return json(200, { revision: revisionOf(result.revision), preview: result.preview, ...(result.source !== undefined && { source: result.source }) });
   });
 
   user(`POST ${ROOT}/:id/restore`, async (request, ctx, me) => {

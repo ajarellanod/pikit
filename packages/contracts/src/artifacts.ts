@@ -45,8 +45,11 @@ export type ArtifactGalleryItem = { id: string; title: string; src: string; widt
 
 /** Immutable revision metadata. Older saves may lack an exact timestamp or author. */
 export type ArtifactRevision = Pick<ArtifactInfo, "version" | "title" | "entry" | "kind"> & {
+  /** The last save of this revision: a coalesced autosave moves it forward. */
   createdAt: number | null;
   author?: string;
+  /** Set when the revision was written by `restore` from that older version. */
+  restoredFrom?: number;
 };
 
 /** An opaque item or block identifier within one revision. Coordinates are a pair of fractions of
@@ -69,7 +72,14 @@ export type ArtifactComment = {
   mine: boolean;
   createdAt: number;
   resolved: boolean;
+  /** People with access when the comment was written; `name` is a display name the channel supplied. */
+  mentions?: ArtifactMention[];
+  /** A proposed replacement (Markdown) for the anchored document block; `appliedVersion` once applied. */
+  suggestion?: { target: string; markdown: string; appliedVersion?: number };
 };
+
+/** A web principal (`web:<id>`), never an email address. */
+export type ArtifactMention = { principal: string; name?: string };
 
 /** Administrative summary across all current objects. Bytes and files count distinct retained
  * blob keys across revisions, not orphaned bytes, physical storage billing or page views. */
@@ -91,7 +101,16 @@ export type ArtifactAction = { who: string } & (
   | { op: "comments"; id: string }
   // The channel supplies author from the session. A reply inherits its thread's anchor and version.
   // Resolving or reopening a thread: its author (while they may comment), the owner or an operator.
-  | { op: "comment"; id: string; author: string; text: string; version: number; anchor?: ArtifactAnchor; threadId?: string }
+  // `mentions`: at most 10 web principals with display names from the channel's accounts. Only those
+  // with access now (owner, named readers, current project members) are kept, never the author.
+  // `suggestion`: a new thread only, with a document anchor on the same block; Markdown, at most 16 KiB.
+  | { op: "comment"; id: string; author: string; text: string; version: number; anchor?: ArtifactAnchor; threadId?: string;
+      mentions?: ArtifactMention[]; suggestion?: { target: string; markdown: string } }
+  /** Owner, editor or operator: replace the suggestion's block in head `expected` (one structured
+   * update, coalescing as any save), resolve the thread and record `appliedVersion`. */
+  | { op: "applySuggestion"; id: string; commentId: string; expected: number }
+  /** Any reader: web principals who may be mentioned now (owner, named readers, project members), bounded. */
+  | { op: "people"; id: string }
   | { op: "resolveComment"; id: string; commentId: string; resolved: boolean }
   | { op: "deleteComment"; id: string; commentId: string }
   /** `q`: case-insensitive (ASCII) literal title substring. `owner`: `me` owned, `shared` shared with the caller.
@@ -100,11 +119,14 @@ export type ArtifactAction = { who: string } & (
   /** Only editors and owners may fetch the editable head. Source never enters the published bundle. */
   | { op: "source"; id: string }
   | ({ op: "create"; id?: never; assistant?: string } & Structured)
-  /** Atomically append a rendered revision iff the head is still `expected` and the kind matches. */
+  /** Atomically append a rendered revision iff the head is still `expected` and the kind matches.
+   * A save by the head's author within 10 minutes of that revision's first save replaces it in place
+   * (`coalesced`, same version) unless it is v1, a restore, publicly pinned, invited or commented on. */
   | ({ op: "update"; id: string; expected: number } & Structured)
   | { op: "get" | "unpublish" | "remove"; id: string }
   /** Owner, operator, editor or commenter (read-only; viewers none). Newest first, `before` exclusive.
-   * `revision` includes a temporary private preview. Only owners and operators see `author`. */
+   * `revision` includes a temporary private preview. Only owners and operators see `author` and a document
+   * revision's `source`. */
   | { op: "history"; id: string; before?: number; limit?: number }
   | { op: "revision"; id: string; version: number }
   /** Owner or operator. Copy an older revision to expected + 1 without changing access or publication. */
@@ -116,13 +138,16 @@ export type ArtifactAction = { who: string } & (
 export type ArtifactResult =
   | { ok: true; inventory: ArtifactInventory }
   | { ok: true; comments: ArtifactComment[]; canComment: boolean }
-  | { ok: true; comment: ArtifactComment }
+  /** `mentioned`: the principals kept from `mentions`, for the channel to notify. */
+  | { ok: true; comment: ArtifactComment; mentioned?: string[] }
+  | { ok: true; people: string[] }
   | { ok: true; resolved: boolean }
   | { ok: false; error: "invalid" | "not_found" | "forbidden" | "conflict" }
-  | { ok: true; artifact: ArtifactInfo; source?: JsonValue }
+  | { ok: true; artifact: ArtifactInfo; source?: JsonValue; coalesced?: boolean }
   | { ok: true; artifacts: ArtifactInfo[]; nextOffset?: number }
   | { ok: true; history: ArtifactRevision[]; nextBefore?: number }
-  | { ok: true; revision: ArtifactRevision; preview: string }
+  /** `source` for structured kinds (owner or operator only), for "Show changes". */
+  | { ok: true; revision: ArtifactRevision; preview: string; source?: JsonValue }
   | { ok: true; restored: number }
   | { ok: true; removed: true };
 

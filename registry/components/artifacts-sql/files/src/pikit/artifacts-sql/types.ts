@@ -2,7 +2,8 @@
  * chooses a configured host, and supplies private blob keys from completed uploads. */
 import type { ArtifactAction, ArtifactInfo, ArtifactResult, JsonValue } from "@pikit/contracts";
 
-export type CommentAction = Extract<ArtifactAction, { op: "comments" | "comment" | "resolveComment" | "deleteComment" }>;
+/** `members`: mentioned principals the service checked are current project members. Internal only. */
+export type CommentAction = Extract<ArtifactAction, { op: "comments" | "comment" | "resolveComment" | "deleteComment" }> & { members?: string[] };
 /** Reserved for the authenticated dashboard routes and the dashboard's own operator runs. */
 export const isOperator = (who: string): boolean => who.startsWith("dashboard:") && who.length > 10;
 export type Identity = { who: string; also?: string[]; projects?: string[] };
@@ -37,7 +38,8 @@ export type Artifact = Omit<Manifest, "files" | "source"> & {
   uncounted?: true;
 };
 
-export type Revision = Pick<Artifact, "version" | "title" | "entry" | "kind"> & { createdAt: number | null; author?: string };
+export type Revision = Pick<Artifact, "version" | "title" | "entry" | "kind"> & { createdAt: number | null; author?: string; restoredFrom?: number };
+export type Suggestion = { target: string; markdown: string; version: number; appliedVersion?: number };
 
 export type Action =
   | (Identity & Extract<ArtifactAction, { op: "inventory" }>)
@@ -45,7 +47,10 @@ export type Action =
   // Internal membership lookup only. Never forward this action or its answer to a client.
   | { op: "project"; id: string }
   | (Identity & { op: "create"; manifest: Manifest; assistant?: string })
-  | (Identity & { op: "revise"; id: string; expected: number; manifest: Manifest })
+  // `apply`: a suggestion's comment id, applied in the same transaction (structured saves only).
+  | (Identity & { op: "revise"; id: string; expected: number; manifest: Manifest; apply?: string })
+  | (Identity & { op: "suggestion"; id: string; commentId: string })
+  | (Identity & { op: "people"; id: string })
   | (Identity & { op: "get" | "source" | "unpublish" | "remove"; id: string })
   | (Identity & Omit<Extract<ArtifactAction, { op: "list" }>, "who">)
   // Internal, from the service after reading a gallery's artifact.json for this head; -1 means none.
@@ -65,12 +70,14 @@ export type Result =
   | Extract<ArtifactResult, { inventory: unknown }>
   | Extract<ArtifactResult, { comments: unknown } | { comment: unknown } | { resolved: boolean }>
   | { ok: false; error: "invalid" | "not_found" | "forbidden" | "conflict" }
-  | { ok: true; artifact: Artifact; source?: JsonValue } // source only on the private source action
+  | { ok: true; artifact: Artifact; source?: JsonValue; coalesced?: boolean } // source only on the private source action
   | { ok: true; artifacts: Artifact[] } // list
   | { ok: true; project?: string } // project
   | { ok: true; removed: true }
   | { ok: true; history: Revision[]; nextBefore?: number }
-  | { ok: true; revision: Revision }
+  | { ok: true; revision: Revision; source?: JsonValue }
+  | { ok: true; suggestion: Suggestion }
+  | { ok: true; owner: string; readers: string[]; project?: string } // people
   | { ok: true; restored: number }
   | { ok: true; manifest: Manifest } // files
   | { ok: true; file: ArtifactFile }; // resolve

@@ -68,6 +68,11 @@ A dashboard operator (`dashboard:<id>`, issued only by authenticated dashboard r
 own dashboard runs) may do all of that on any artifact except delete it, never lists a user's library
 (`inventory` instead) and is credited as the author of their revisions; ownership never changes.
 A thread's author (while still a commenter), the owner and operators resolve or reopen it.
+Comments may mention up to 10 people with access now (`people` lists them); a new thread anchored on a
+document block may suggest Markdown for it, which the owner, an editor or an operator applies once
+(`applySuggestion`, resolving the thread). A document save by the head's author within 10 minutes of
+that revision's first save replaces it in place unless it is v1, a restore, published, invited or
+commented on. Owners and operators get a document revision's source for comparing versions.
 Review threads stay in chat, not in the bundle. See [channel-web](../channel-web/README.md#artifacts-optional).
 
 Guest access requires an HTTPS chat origin and optional `email.send` in the **default App only**:

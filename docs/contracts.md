@@ -1234,12 +1234,19 @@ name, never a page or model. `run` checks ownership, named grants or current pro
   no bearer tokens or keys). Their revisions record them as author; ownership never changes.
 - `create` and `update` take a title, kind `document` and a format 2 source (an allowlisted Plate
   value; format 1 sources are returned migrated). Designs are no longer created.
-  `update` keeps the kind and requires `expected` to match the head or returns `conflict`. The
+  `update` keeps the kind and requires `expected` to match the head or returns `conflict`. A save by
+  the head's author within 10 minutes of that revision's first save replaces it in place (`coalesced`,
+  same version) unless it is version 1, a restore, publicly pinned, invited or commented on. The
   source stays separate from the render. Workspace bundles and blob keys are provider concerns.
 - `comments` returns messages and `canComment`. Replies inherit the thread's revision and optional
   anchor (`gallery`, `document` or `page`; stored `design` anchors are only read). Authors may delete
   their own visible messages; a thread's author (still a commenter), the owner and operators resolve or
   reopen it; the owner and operators delete any message and see earlier revisions' comments.
+  `comment` takes up to 10 `mentions` (web principals with channel-supplied names): only those with
+  access now (owner, named readers, current project members) are kept, never the author, and returned
+  as `mentioned` for notification. `people` lists who may be mentioned. A new thread anchored on a
+  document block may carry a `suggestion` (Markdown, 16 KiB) for that block; `applySuggestion`
+  (owner, editor, operator, with `expected`) replaces the block in one update and resolves the thread.
 - A gallery's `get` carries `items` from the bundle's validated `artifact.json`, as plain data. Deleting one message preserves the others.
 - `list` filters before paging: `q` (literal, ASCII case-insensitive title substring), `kind`,
   `owner` (`me` or `shared`) and `sort` (`updated`, `created`, `title`). Its items add a document's
@@ -1248,8 +1255,9 @@ name, never a page or model. `run` checks ownership, named grants or current pro
 - Optional `download` (ZIP of a revision's files, or a document as `md` for source readers or its
   `html` render) and `thumbnail` return a stream for the channel to serve on its own session, never a
   bearer URL. Readers get the head; only owners and operators an older `version`.
-- Owner, operator, editor or commenter: `history` (newest first, `before` exclusive) and `revision`
-  with a private preview; viewers neither, and only owners and operators see `author`. Owner or
+- Owner, operator, editor or commenter: `history` (newest first, `before` exclusive, `restoredFrom` on
+  restores) and `revision` with a private preview; viewers neither. Only owners and operators see
+  `author` and, for documents, the revision's `source`. Owner or
   operator: `restore` of an older version as `expected + 1` without changing grants or publication. Only the
   owner or an operator changes access, publishes or unpublishes; only the owner removes the artifact.
 - `domains` lists isolated content hosts. `preview` issues a temporary bearer URL for one revision;

@@ -454,3 +454,25 @@ function blockMarkdown(block: DocElement): string {
 export function markdownOfDocument(source: DocumentV1 | DocumentV2): string {
   return blocksMarkdown(toDocumentV2(source).value) + "\n";
 }
+
+const idsIn = (nodes: readonly DocNode[], into: Set<string>): Set<string> => {
+  for (const node of nodes) {
+    if (isText(node)) continue;
+    if (node.id !== undefined) into.add(node.id);
+    idsIn(node.children, into);
+  }
+  return into;
+};
+
+/** Replace top-level block `target` with the blocks of `markdown`: the first keeps the target's id, the
+ * others get ids unused in the document. `undefined` when the block is gone or the result is invalid. */
+export function replaceBlock(document: DocumentV2, target: string, markdown: string): DocumentV2 | undefined {
+  const index = document.value.findIndex((block) => block.id === target);
+  if (index < 0) return;
+  const taken = idsIn([...document.value.slice(0, index), ...document.value.slice(index + 1)], new Set([target]));
+  const fresh = (): string => { let id: string; do id = newId(); while (taken.has(id)); taken.add(id); return id; };
+  // Nested ids from the parser are never set; top-level ones are replaced.
+  const blocks = documentFromMarkdown(markdown).value.map((block, i) => ({ ...block, id: i === 0 ? target : fresh() }));
+  const next: DocumentV2 = { ...document, value: [...document.value.slice(0, index), ...blocks, ...document.value.slice(index + 1)] };
+  return isDocumentV2(next) ? next : undefined;
+}

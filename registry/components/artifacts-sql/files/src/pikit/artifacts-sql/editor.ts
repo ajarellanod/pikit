@@ -14,7 +14,8 @@ export function validSource(kind: Manifest["kind"], source: unknown): source is 
   return kind === "document" && isDocumentV2(source);
 }
 
-export async function saveStructured(action: Save, projects: string[], ask: Ask, blob: BlobStore, ctx: AppContext, audience: (who: string, id: string, ctx: AppContext) => Promise<string[]>): Promise<Result> {
+/** `apply`: a suggestion's comment id, marked applied in the commit transaction (an update only). */
+export async function saveStructured(action: Save, projects: string[], ask: Ask, blob: BlobStore, ctx: AppContext, audience: (who: string, id: string, ctx: AppContext) => Promise<string[]>, apply?: string): Promise<Result> {
   const { kind, source, title, who } = action;
   if (typeof title !== "string" || !title || title.trim() !== title || title.length > 256 || /[\p{Cc}\p{Cs}]/u.test(title)) return invalid;
   if (!validSource(kind, source)) return invalid;
@@ -34,6 +35,7 @@ export async function saveStructured(action: Save, projects: string[], ask: Ask,
   await blob.put(file.key, bytes, { contentType: file.type });
   const result = await ask(action.op === "create" ? { op: "create", who, manifest, ...(action.assistant && { assistant: action.assistant }) } : {
     op: "revise", who, projects: projects.length ? await audience(who, action.id, ctx) : [], manifest, id: action.id, expected: action.expected,
+    ...(apply !== undefined && { apply }),
   }, ctx);
   // Never delete after a lost reply: an immutable revision may already reference the blob.
   if (!result.ok) await blob.delete(file.key).catch(() => ctx.logger.warn("artifacts-sql: could not remove uncommitted render"));

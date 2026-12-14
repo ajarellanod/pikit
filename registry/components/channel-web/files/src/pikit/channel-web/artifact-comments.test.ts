@@ -41,7 +41,7 @@ test("comments require the chat session and write header, validate bounds and ta
       { anchor: { ...anchor, kind: "design" } }, { anchor: { ...page, target: "frame" } }, { anchor: { ...page, y: undefined } },
       { anchor: { ...page, w: 0 } }, { anchor: { ...page, sy: 2 } }, { anchor: { ...page, quote: "x" } },
     ]) expect((await post({ ...create, ...bad })).status).toBe(400);
-    expect((await post({ text: "a".repeat(21 * 1024) })).status).toBe(413);
+    expect((await post({ text: "a".repeat(65 * 1024) })).status).toBe(413);
     expect((await post({ resolved: "yes" }, "/msg/resolve")).status).toBe(400);
     expect(calls).toEqual([]);
     const list = await worker.fetch(root + "?who=web:ana", { headers });

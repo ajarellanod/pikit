@@ -123,7 +123,7 @@ test("stored designs become html once, in one transaction, keeping their render 
   expect(await store.run({ op: "source", who, id })).toEqual({ ok: false, error: "not_found" });
   expect(await store.run({ op: "resolve", who, id, version: 1 })).toEqual({ ok: true, file: html.files[0] });
   expect(await db.query("SELECT id FROM artifacts_sql_sources")).toEqual([{ id: doc.artifact.id }]);
-  expect(await db.query("SELECT name FROM artifacts_sql_migrations ORDER BY name")).toEqual([{ name: "designs" }, { name: "roles" }]);
+  expect(await db.query("SELECT name FROM artifacts_sql_migrations ORDER BY name")).toEqual([{ name: "collaboration" }, { name: "designs" }, { name: "roles" }]);
   // Uploads may replace what was a design.
   expect(await store.run({ op: "revise", who, id, expected: 1, manifest: { ...html, files: [...html.files] } })).toMatchObject({ ok: true });
 });
