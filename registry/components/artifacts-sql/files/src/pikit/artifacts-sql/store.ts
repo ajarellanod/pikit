@@ -329,8 +329,8 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
     if (a.op === "revision") {
       const result = await readHistory(tx, artifact, a);
       if (!result.ok || !("revision" in result)) return result;
-      // Owners and operators only (checked above): the private source, for comparing revisions.
-      const source = await sourceOf(tx, id, a.version);
+      // Owners and operators only, even if other roles may read history: the private source, for comparing revisions.
+      const source = manager ? await sourceOf(tx, id, a.version) : undefined;
       return source === undefined ? result : { ...result, source };
     }
     if (!version(a.expected) || !version(a.expected + 1)) return invalid;
