@@ -1,7 +1,6 @@
-import { type AppContext, BACKGROUND_CONTEXT, defineComponent, type Pikit } from "@pikit/core";
+import { type AppContext, BACKGROUND_CONTEXT, type Context, defineComponent, type Pikit } from "@pikit/core";
 import type { JsonValue } from "@pikit/contracts";
 import Type, { type Static } from "typebox";
-import { webCaller } from "./caller.ts";
 import { contentRoute } from "./content.ts";
 import { createEditorTool } from "./editor-tool.ts";
 import { guestClient, handleGuest, type GuestCall, type GuestAnswer } from "./guests.ts";
@@ -37,7 +36,7 @@ function setupService(pikit: Pikit, config: Static<typeof Config>) {
   pikit.provide("artifacts", service);
   pikit.provideKeyed("http.route", "GET /artifact-content/*", contentRoute({ ...common, audience }));
   return {
-    ask, audience, blob, service, origin: () => origin,
+    ask, audience, blob, service, origin: () => origin, principals: () => principals.get(),
     async start() {
       const app = new URL((await secrets.get().get(config.publicUrlKey)) || "http://localhost:8787");
       if (app.protocol !== "https:" && !(app.protocol === "http:" && ["localhost", "127.0.0.1"].includes(app.hostname))) throw new Error("artifacts-sql: invalid application origin");
@@ -63,23 +62,21 @@ export default defineComponent({
   name: "artifacts-sql",
   config: Config,
   setup(pikit, config) {
-    const { start, ask, audience, blob, origin, service } = setupService(pikit, config);
+    const { start, ask, audience, blob, origin, principals, service } = setupService(pikit, config);
     const email = pikit.useOptional("email.send");
     const sql = pikit.use("storage.sql");
     const inbox = pikit.use("actor.inbox");
     pikit.use("execution");
     pikit.useOptional("workspace");
     let app: AppContext;
-    const edit = createEditorTool({ service, origin, within: (context) => app.derive(() => context) });
-    pikit.provideKeyed("agent.tool", "artifact_edit", { ...edit, replay: "unsafe", summary: "Reads and edits structured documents and designs" });
+    const within = (context: Context) => app.derive(() => context);
+    const edit = createEditorTool({ service, origin, within, principals });
+    pikit.provideKeyed("agent.tool", "artifact_edit", { ...edit, replay: "unsafe", summary: "Creates, reads and revises private documents in Markdown" });
     const save = createArtifactTool({
-      blob, origin, within: (context) => app.derive(() => context),
-      async save({ id, version, ...manifest }, ctx) {
-        const who = await webCaller(ctx);
-        // Recheck after upload, never use the conversation's project or a cached listing as a grant.
-        const action: Action = id === undefined ? { op: "create", who, manifest } : {
-          op: "revise", who, id, expected: version ?? 0, manifest, projects: await audience(who, id, ctx),
-        };
+      blob, origin, within, principals,
+      // upload.ts resolves the caller and, for a revision, rechecks project membership after staging.
+      audience,
+      async save(action: Action, ctx) {
         const result = await ask(action, ctx).catch(() => {
           throw new ArtifactSaveUncertain("artifact_save: the confirmation was lost; check your library before retrying");
         });
@@ -88,7 +85,7 @@ export default defineComponent({
         return { id: result.artifact.id, version: result.artifact.version };
       },
     });
-    pikit.provideKeyed("agent.tool", "artifact_save", { ...save, replay: "unsafe", summary: "Saves a private artifact from a workspace directory" });
+    pikit.provideKeyed("agent.tool", "artifact_save", { ...save, replay: "unsafe", summary: "Saves a workspace directory as a private HTML artifact or gallery" });
     return {
       async start(ctx) {
         await start();
