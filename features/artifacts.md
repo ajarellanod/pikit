@@ -1,15 +1,52 @@
-# Artifacts v1 — implementation plan and acceptance criteria
+# Artifacts
 
-Goal: a web user can keep a multi-file HTML deliverable independent of the chat, invite a reader or a project, and choose when to release a particular revision. Installing the component is optional. The kernel, Pi's loop and the existing file attachment path are unchanged.
+A web user can keep and revise work independently of the chat that produced it. The optional
+[`artifacts` contract](../docs/contracts.md#artifacts-artifactsts) is experimental. It changes neither
+Pi's loop nor file attachments. A chat link identifies an artifact; it grants nothing in either direction.
 
-1. **Identity and data.** `@pikit/contracts` defines `artifacts`. `artifacts-sql` uses one index actor, with SQL tables for heads, revisions, files and readers. A save stages immutable bytes in `storage.blob`; one SQL transaction validates the complete manifest and moves the head. A stale expected version is a conflict. No partial revision can be opened.
-2. **Creation.** Register `artifact_save` on selected agents. A single web sender is required; the tool does not accept ownership, ACLs or a public flag. A bundle contains only the dedicated directory. Existing brand, gallery and ZIP generators remain project code. A stable `/chat/#/artifacts/<id>` link is not a bearer token.
-3. **Private viewing.** `channel-web` uses the existing authenticated routes and CSRF header. The library and split/standalone viewer ask for metadata and a temporary URL, not storage keys. Only the owner changes the audience: nobody, named verified accounts, or one current project. A project's authoritative record wins over the index. Opening a shared artifact never opens its source chat.
-4. **Publication.** Owner chooses an allowed host, revision and optional expiry. One active public link per artifact; refreshing on the same host keeps the URL. Moving hosts, revoking, deleting or expiry stops subsequent requests, including subresources. A draft update does not update the link. Internal grants are independent of publication. Content is served by an isolated gateway on the configured host, sandboxed and uncached.
-5. **Acceptance.** Test private by default, forged sender, stale save, omitted assets, size and SQL limits, membership removal, forged domain, ticket expiry, revocation and re-publication. Test a real gallery and static site against the deployment gateway before switching traffic. Deploy each project's own host/proxy and verify DNS and legacy URLs separately.
+## Who can do what
 
-## Deliberate limits
+New work is private. The owner can grant up to 64 verified accounts individual roles **or** give one
+project a role. The project's current membership, not a cached listing, decides access. Conversation
+participants get no automatic grant. Signed-in collaborators follow the latest saved revision.
 
-This version supports `html` and `gallery`, not arbitrary editor plug-ins. It is owner-write and shared-read. External clients without accounts can open an explicitly public link, not an email invitation. An artifact is not a knowledge-base document. There is no automatic grant to conversation participants, no shared review database, real-time co-editing, restore UI or per-block AI edits. A future structured format should keep its editable source alongside the render in a revision; it must not infer the editable model from the HTML.
+| Role | Access |
+| --- | --- |
+| Viewer (default) | Open the current render and read its review threads. |
+| Commenter | Also start threads and reply to open ones. |
+| Editor | Also read the current structured source and append revisions, including via an enabled agent tool. |
+| Owner | Also see all revisions and threads, restore, moderate, change access, invite guests, publish and delete. |
 
-The first provider is experimental. The private viewer URL is a short-lived bearer capability, not a login; never log or share it. Removal revokes access and removes metadata; blob retention and reclamation need a separate operator policy. See the [component README](../registry/components/artifacts-sql/README.md) for the installation and gateway contract.
+Threads stay on their revision. A gallery item, design layer or document block ID is an optional text
+anchor, not a command to the preview. A reply inherits that anchor. Authors can delete their own visible
+messages without deleting replies. Only the owner can resolve or reopen a thread. Limit: 200 messages
+across the artifact, 2000 characters each. Guest and public previews never include review threads.
+
+## Saving and restoring
+
+- `artifact_save` saves a dedicated workspace directory as `html` or `gallery`. The preview contains
+  **all** included files. It is not an editable document inferred from arbitrary HTML.
+- Create a `document` or `design` in the library or use `artifact_edit` in a personal web chat.
+  Documents have up to 500 heading, paragraph, bullet or numbered blocks. Designs have up to 200 text,
+  rectangle or ellipse layers on a 64–4096 px canvas per axis. Both accept at most 256 KiB of validated
+  JSON. The tool can read or replace one item by ID. The provider renders escaped text and stores
+  editable source separately, never as a downloadable file in the render.
+- `artifacts-sql:index` commits a complete revision in SQL after staging immutable bytes in `storage.blob`.
+  A stale version conflicts; there is no real-time merge. Restoring an older version appends a new one
+  visible to today's audience. It does not restore old permissions, move comments or republish.
+
+## Sharing outside chat
+
+**Guest:** the owner invites an email address to the current revision. HTTPS and `email.send` in the
+provider's default App are required. The email contains both a locator and a one-time code: anyone with
+that email can redeem it within 15 minutes. This opens a revocable one-hour preview, not an account.
+
+**Public:** the owner pins a revision on an allowed host, optionally with an expiry. Only one public
+link is active per artifact. Updating it on the same host keeps the active URL; changing hosts replaces
+it. Account grants, guest access and publication are independent. Revoke each separately.
+
+Preview URLs are bearer credentials. Never log them. Every file request rechecks access, but revocation
+cannot recall downloaded bytes. Test a gallery and nested site through the actual isolated gateway:
+check host rejection, expiry, project removal, guest revocation and that editing leaves pinned versions
+unchanged. See [gateway setup and security limits](../registry/components/artifacts-sql/README.md) and
+[chat routes](../registry/components/channel-web/README.md#artifacts-optional).

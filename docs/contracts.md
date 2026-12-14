@@ -50,7 +50,7 @@ for (const c of createChannelConformance(() => myFixture())) test(`${c.group}: $
 | `repo.github` | single | repo-github-app, repo-github-token | proposals-github | `createGitHubConformance` |
 | `proposals` | single | proposals-github, proposals-local | admin-proposals, execution-do?, execution-gondolin?, extension-pikit-self? | `createProposalsConformance`, `createProposalsServeConformance` (a `path` remote's `serve`) |
 | `health` | single | health-registry | channel-telegram?, extension-tracing?, outbound-durable?, provider-failover?, server-bun?, tool-mcp-oauth? | `createHealthConformance` |
-| `email.send` | single | email-resend, email-ses | channel-web? | `createEmailSenderConformance` |
+| `email.send` | single | email-resend, email-ses | artifacts-sql?, channel-web? | `createEmailSenderConformance` |
 | `model.complete` | single | runtime-pi | conversations-directory?, memory-summaries | `createModelCompleteConformance` |
 | `model.provider` | keyed | provider-anthropic, provider-failover, provider-faux, provider-openai, provider-openai-compatible, provider-openrouter | agents-live?, provider-failover?, runtime-pi? | none |
 | `model.credentials` | single | credentials-do, credentials-file | provider-failover?, runtime-pi? | `createCredentialStoreConformance` (`@pikit/pi-adapter/testing/neutral`) |
@@ -1172,7 +1172,8 @@ interface EmailSender {
 
 Providers, variables only (a `fetch` to an HTTP API, both targets): email-resend (Resend's
 `POST /emails`, `RESEND_API_KEY`) and email-ses (Amazon SES v2 `SendEmail`, signed with SigV4 over Web
-Crypto, `AWS_SES_*`). Consumer: channel-web's accounts (being built). Suite:
+Crypto, `AWS_SES_*`). Optional for channel-web's accounts and artifacts-sql's guest invitations
+(default App only, not their Worker halves). Suite:
 `createEmailSenderConformance`, against a fake of each provider's HTTP API (both providers).
 
 ## Projects: who changed what, and a space's record
@@ -1220,10 +1221,28 @@ commit leaving neither item nor entry. `change-log.test.ts` checks the cases cat
 
 ### `artifacts` ([artifacts.ts](../packages/contracts/src/artifacts.ts))
 
-Experimental, provided by `artifacts-sql`. A trusted channel identifies a viewer, never a page or model.
-`run` checks ownership and visibility; `preview` issues a temporary viewer ticket for one revision,
-which grants no access after the underlying permission is removed. `domains` lists the configured
-content hosts. Workspace ingestion and blob keys are private to the provider. See [Artifacts](../features/artifacts.md).
+Experimental, provided by `artifacts-sql`. A trusted channel supplies `who` and the comment author's
+name, never a page or model. `run` checks ownership, named grants or current project membership.
+
+- `access` replaces the audience: `readers` with optional `readerRoles` keyed by granted principal,
+  or `project` with `projectRole`. A role alone grants nothing. Non-owners see their `role`, not the
+  audience or publication. A viewer (default) sees the current revision and its comments; a commenter
+  can also post and reply; an editor can also read structured `source` and append revisions.
+- `create` and `update` take a title, kind (`document` or `design`) and validated JSON source.
+  `update` keeps the kind and requires `expected` to match the head or returns `conflict`. The
+  source stays separate from the render. Workspace bundles and blob keys are provider concerns.
+- `comments` returns messages and `canComment`. Replies inherit the thread's revision and optional
+  anchor. Authors may delete their own visible messages; the owner may delete any, resolve or reopen
+  threads and see earlier revisions' comments. Deleting one message preserves the others.
+- Owner only: `history` (newest first, `before` exclusive), `revision` with a private preview, and
+  `restore` of an older version as `expected + 1` without changing grants or publication. Only the
+  owner changes access, publishes, unpublishes or removes the artifact.
+- `domains` lists isolated content hosts. `preview` issues a temporary bearer URL for one revision;
+  each file request rechecks access. Optional `guests` lets the owner list, invite and revoke. A
+  recipient redeems an emailed single-use code for a read-only preview, not an account or session.
+  Guest and public links are independent of account grants and never follow edits or restores.
+
+See [Artifacts](../features/artifacts.md) for the tools, limits and deployment checks.
 
 ### `projects` ([projects.ts](../packages/contracts/src/projects.ts))
 

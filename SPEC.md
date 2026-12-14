@@ -142,7 +142,9 @@ Each decision states what the kernel promises and why it keeps holding as pikit 
 ### 3.2 What never enters the kernel
 
 Scheduling, approvals, health and degradation policy, deduplication, routing, storage, channels,
-delivery, artifacts (versioned work and its publications, `features/artifacts.md`), the dashboard, self-knowledge and self-change. Each is a capability (in `@pikit/contracts`, or declared by the registry component that defines it, as scheduler-sql declares `scheduler`) and a component (the dashboard's UI
+delivery, artifacts, the dashboard, self-knowledge and self-change. Each is a capability (in
+`@pikit/contracts`, or declared by the registry component that defines it, as scheduler-sql declares
+`scheduler`) and a component (the dashboard's UI
 is a project's choice over its component, `admin-api`, §5); what every component of one must do alike (admitting a
 message, delivering answers) is a contracts helper, its policy passed in by the component (§3.3).
 Who changed what, in a store that keeps a history people read (a project's record, a space's memory
@@ -152,6 +154,13 @@ transaction as the change, its author set from what the calling component authen
 arrival (`parseAuthor`), its log append-only (restore appends; only an operator's redaction, retention
 and a purge remove), every store held to it by one suite (`changeLogCases`). A new kernel export is a
 decision recorded here.
+
+[Artifacts](features/artifacts.md) are versioned work, not chat attachments or a project's change log.
+The experimental `artifacts` provider checks the caller's grant on the current revision (viewer,
+commenter or editor). Edits and restores append against an expected version. Only the owner controls
+history, sharing, guest invitations, publication and removal. Guest previews and public links pin a
+revision, never its private editor source or review threads. Neither `artifact_save` nor `artifact_edit`
+can grant access or publish.
 
 **What a component asks of the CLI** stays out of the kernel and out of the CLI too: the component
 ships it as a file of its own directory, and the CLI (or the deployment component) calls it with a

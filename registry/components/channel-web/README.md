@@ -41,6 +41,7 @@ dashboard (`/admin/`) stays as it is: nothing of it in the users' page.
   it there are no projects), `space.files` (a project's Files), `memory` (its Memory: memory-sql's
   contract, `contract.ts`, an identical copy), `principals` (a person's other identities; a member
   named by a directory's email), `document.convert` (a document from a PDF or an Office file).
+  `artifacts` adds the library, editor and sharing routes ([below](#artifacts-optional)).
 - **Targets:** `server` and `durable`, from one code (below).
 - **Installs to:** `src/pikit/channel-web/`; with a UI, its view and Settings section to
   `src/dashboard/src/views/channel-web/` and `src/dashboard/src/settings/channel-web/`. Adds the command
@@ -434,7 +435,30 @@ export default defineApp({ components: [/* … */ channelWeb] });
 
 ## Artifacts (optional)
 
-With `artifacts-sql` configured, `/chat/api/config` includes `artifacts: true`. Signed-in users can list and open artifacts at `/chat/api/artifacts` and `/chat/api/artifacts/:id`; owners replace the audience at `POST .../:id/access`, pin or revoke a public version at `POST` or `DELETE .../:id/publish`, and remove the artifact at `DELETE .../:id`. The page frames only the first configured external preview host under `/a/v/`. See the [gateway and permissions](../artifacts-sql/README.md).
+With `artifacts-sql`, `/chat/api/config` includes `artifacts: true`. Open the library or follow
+`/chat/#/artifacts/<id>`: the link grants no access to the work or its source chat. Routes below are
+relative to `/chat/api/artifacts` except guest redemption. Only redemption works without a session.
+Writes require `x-pikit-chat: 1`.
+
+- **Library:** `GET` lists work; `GET /:id` opens it. `POST` creates a private document or design.
+  Owners and editors read `GET /:id/source` and save with `POST /:id/source` (`title`, `kind`,
+  `source`, `expected` current version). **Preview saved** shows the saved revision. On a conflict (`409`),
+  save the local draft as a private copy or discard and reload; edits are not merged.
+- **Review:** `GET /:id/comments` includes `canComment`. Viewers see the current revision's threads;
+  commenters, editors and owners can `POST` a message or reply there. Authors and the owner can
+  `DELETE /:id/comments/:comment`; only the owner can `POST /:id/comments/:comment/resolve` to
+  resolve or reopen a thread.
+- **Owner only:** `POST /:id/access` replaces grants with `emails` (verified accounts, `readerRoles`
+  keyed by lowercase address) or `project` with `projectRole`. Roles default to `viewer`; send
+  `{emails:[]}` to clear account and project access. `GET /:id/history` lists versions and
+  `GET /:id/history/:version` previews one. `POST /:id/restore` with `{version, expected}` appends
+  the older content as a new revision. `POST` or `DELETE /:id/publish` pins or revokes a public
+  version. `DELETE /:id` removes the artifact.
+- **Guests:** the owner lists, invites or revokes with `GET`, `POST` or `DELETE /:id/guests`.
+  This is not an account invitation. At `/chat/#/guest/<invitation>` the recipient submits the
+  emailed code to `POST /chat/api/artifact-guests/redeem` without credentials. No session is created;
+  reloading the page loses the preview and the code cannot be reused. The page frames only the first
+  configured preview host under `/a/v/`. See [email and gateway setup](../artifacts-sql/README.md).
 
 ## The page
 
