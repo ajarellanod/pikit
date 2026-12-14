@@ -15,6 +15,7 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { LoaderGrid } from "@/components/bui/LoadingState";
 import { ArtifactScreen } from "@/components/chat/artifact-viewer";
+import { ArtifactGuest } from "@/components/chat/artifact-guest";
 import { ErrorNote } from "@/components/pikit/error-note";
 import { setTarget } from "@/lib/activity";
 import { artifactIdOf, ARTIFACTS_PATH } from "@/lib/artifacts";
@@ -55,13 +56,17 @@ function Centered({ children }: { children: ReactNode }) {
 }
 
 export function App() {
+  const route = useRoute();
+  const invitation = /^\/guest\/([a-f0-9]{32})$/.exec(route.path)?.[1];
+  return invitation ? <ArtifactGuest key={invitation} invitation={invitation} /> : <ChatApp route={route} />;
+}
+
+function ChatApp({ route }: { route: ReturnType<typeof useRoute> }) {
   const [state, setState] = useState<State>({ kind: "loading" });
   const [landing, setLanding] = useState<string | undefined>(() => {
     const found = takeLandingError();
     return found === undefined ? undefined : landingText(found.code);
   });
-  const route = useRoute();
-
   useEffect(() => {
     Promise.all([get<ChatConfig>("/config"), readMe()]).then(
       ([config, me]) => {
