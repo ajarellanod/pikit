@@ -3,6 +3,8 @@
 import type { ArtifactAction, ArtifactInfo, ArtifactResult, JsonValue } from "@pikit/contracts";
 
 export type CommentAction = Extract<ArtifactAction, { op: "comments" | "comment" | "resolveComment" | "deleteComment" }>;
+/** Reserved for the authenticated dashboard routes and the dashboard's own operator runs. */
+export const isOperator = (who: string): boolean => who.startsWith("dashboard:") && who.length > 10;
 export type Identity = { who: string; also?: string[]; projects?: string[] };
 export type ArtifactFile = { path: string; key: string; size: number; type: string };
 export type Manifest = { title: string; kind: ArtifactInfo["kind"]; entry: string; files: ArtifactFile[]; source?: JsonValue };
@@ -17,6 +19,7 @@ export type Artifact = Omit<Manifest, "files" | "source"> & {
   createdAt: number;
   updatedAt: number;
   owned: boolean;
+  operator?: true;
   role?: Role;
   /** Only an owner sees readers or publication. Project readers see { project } for rechecks. */
   access?: Access;
@@ -26,10 +29,11 @@ export type Artifact = Omit<Manifest, "files" | "source"> & {
 export type Revision = Pick<Artifact, "version" | "title" | "entry" | "kind"> & { createdAt: number | null; author?: string };
 
 export type Action =
+  | (Identity & Extract<ArtifactAction, { op: "inventory" }>)
   | (Identity & CommentAction)
   // Internal membership lookup only. Never forward this action or its answer to a client.
   | { op: "project"; id: string }
-  | (Identity & { op: "create"; manifest: Manifest })
+  | (Identity & { op: "create"; manifest: Manifest; assistant?: string })
   | (Identity & { op: "revise"; id: string; expected: number; manifest: Manifest })
   | (Identity & { op: "get" | "source" | "unpublish" | "remove"; id: string })
   | (Identity & { op: "list"; limit?: number; offset?: number })
@@ -45,6 +49,7 @@ export type Action =
   | { op: "resolve"; host: string; token: string; path?: string };
 
 export type Result =
+  | Extract<ArtifactResult, { inventory: unknown }>
   | Extract<ArtifactResult, { comments: unknown } | { comment: unknown } | { resolved: boolean }>
   | { ok: false; error: "invalid" | "not_found" | "forbidden" | "conflict" }
   | { ok: true; artifact: Artifact; source?: JsonValue } // source only on the private source action

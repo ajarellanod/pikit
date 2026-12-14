@@ -23,7 +23,7 @@ export async function saveStructured(action: Save, projects: string[], ask: Ask,
     const head = await ask({ op: "get", who, projects, id: action.id }, ctx);
     if (!head.ok) return head;
     if (!("artifact" in head)) throw new Error("artifacts-sql: missing head");
-    if (!head.artifact.owned && head.artifact.role !== "editor") return { ok: false, error: "forbidden" };
+    if (!head.artifact.owned && !head.artifact.operator && head.artifact.role !== "editor") return { ok: false, error: "forbidden" };
     if (head.artifact.kind !== kind || !Number.isSafeInteger(action.expected) || action.expected < 1) return invalid;
     if (head.artifact.version !== action.expected) return { ok: false, error: "conflict" };
   }
@@ -32,7 +32,7 @@ export async function saveStructured(action: Save, projects: string[], ask: Ask,
   const file = { path: "index.html", key: crypto.randomUUID(), size: bytes.length, type: "text/html; charset=utf-8" };
   const manifest = { kind, source, title, entry: file.path, files: [file] };
   await blob.put(file.key, bytes, { contentType: file.type });
-  const result = await ask(action.op === "create" ? { op: "create", who, manifest } : {
+  const result = await ask(action.op === "create" ? { op: "create", who, manifest, ...(action.assistant && { assistant: action.assistant }) } : {
     op: "revise", who, projects: projects.length ? await audience(who, action.id, ctx) : [], manifest, id: action.id, expected: action.expected,
   }, ctx);
   // Never delete after a lost reply: an immutable revision may already reference the blob.

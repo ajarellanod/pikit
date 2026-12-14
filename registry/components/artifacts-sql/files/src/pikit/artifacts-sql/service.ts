@@ -1,7 +1,7 @@
 import type { AppContext } from "@pikit/core";
 import type { ArtifactAction, ArtifactInfo, ArtifactResult, Artifacts, BlobStore, Principals, ProjectStore } from "@pikit/contracts";
 import { saveStructured } from "./editor.ts";
-import type { Action, Result } from "./types.ts";
+import { isOperator, type Action, type Result } from "./types.ts";
 import { encodePath, type Tickets } from "./tickets.ts";
 
 import { isCommentAction } from "./comments.ts";
@@ -27,10 +27,13 @@ export function createService(deps: {
     if (!projects) return false;
     const space = await projects.locate(id, ctx);
     if (!space) return false;
-    const project = await projects.get(space, { kind: "people", principals: await identities(who, ctx) }, ctx);
+    const project = await projects.get(space, isOperator(who)
+      ? { kind: "operator", id: who.slice(10) }
+      : { kind: "people", principals: await identities(who, ctx) }, ctx);
     return project?.id === id && project.archivedAt === undefined && project.removedAt === undefined;
   }
   async function audience(who: string, id: string, ctx: AppContext) {
+    if (isOperator(who)) return [];
     const result = await ask({ op: "project", id }, ctx);
     const project = result.ok && "project" in result && result.project;
     return project && await member(who, project, ctx) ? [project] : [];
@@ -73,7 +76,9 @@ export function createService(deps: {
     domains, preview,
     async run(action, ctx) {
       const { who } = action;
-      if (!who.startsWith("web:") || who.length === 4 || "also" in action || "projects" in action) return { ok: false, error: "invalid" };
+      const operator = isOperator(who);
+      if ((!operator && (!who.startsWith("web:") || who.length === 4)) || "also" in action || "projects" in action || "operator" in action) return { ok: false, error: "invalid" };
+      if ((action.op === "inventory" && !operator) || (operator && (action.op === "remove" || action.op === "list"))) return { ok: false, error: "forbidden" };
       if (action.op === "list") return list(action, ctx);
       if (action.op === "publish" && !domains.includes(action.host)) return { ok: false, error: "invalid" };
       const projects = action.op === "get" || action.op === "source" || action.op === "update" || isCommentAction(action) ? await audience(who, action.id, ctx) : [];
@@ -84,14 +89,14 @@ export function createService(deps: {
       const result = action.op === "create" || action.op === "update"
         ? await saveStructured(action, projects, ask, deps.blob(), ctx, audience)
         : await ask({ ...action, projects }, ctx);
-      if (!result.ok || "removed" in result || "history" in result || "restored" in result ||
+      if (!result.ok || "inventory" in result || "removed" in result || "history" in result || "restored" in result ||
           "comments" in result || "comment" in result || "resolved" in result) return result;
       if ("revision" in result && action.op === "revision") {
         const { revision } = result;
         return { ok: true, revision, preview: await preview(who, { id: action.id, ...revision }, ctx) };
       }
       if (!("artifact" in result)) throw new Error("artifacts-sql: unexpected result");
-      if (!result.artifact.owned) delete result.artifact.access;
+      if (!result.artifact.owned && !result.artifact.operator) delete result.artifact.access;
       return result;
     },
   };

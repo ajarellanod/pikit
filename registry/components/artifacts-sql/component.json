@@ -79,6 +79,7 @@
       ]
     }
   },
+  "view": "view",
   "replay": {
     "tools": {
       "artifact_edit": "unsafe",

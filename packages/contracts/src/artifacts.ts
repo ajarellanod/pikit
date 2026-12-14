@@ -1,6 +1,7 @@
 /** A trusted channel identifies the caller. A page never chooses `who`, reader ids or storage keys.
  * A link to the object grants nothing; a public link names only its pinned revision on its host.
- * An agent saves drafts; only the owner's management routes change access or publication. */
+ * Agents save drafts. Only owner and authenticated operator routes change access or publication.
+ * `web:<id>` and `dashboard:<operator>` are distinct; only trusted dashboard ingress may issue the latter. */
 import type { AppContext } from "@pikit/core";
 import type { JsonValue } from "./json.ts";
 
@@ -16,11 +17,13 @@ export type ArtifactInfo = {
   version: number;
   createdAt: number;
   updatedAt: number;
-  /** Only the owner can replace grants, delete or publish. */
+  /** Actual ownership, never transferred by an edit. */
   owned: boolean;
+  /** The caller is operating through the dashboard. May manage and restore, not delete. */
+  operator?: true;
   /** Authenticated non-owner's grant on the current revision. Editors may append with an expected version. */
   role?: ArtifactRole;
-  /** Owner only. Replace with named readers OR a project. Roles never grant access by themselves;
+  /** Owner or operator. Replace with named readers OR a project. Roles never grant access by themselves;
    * readerRoles is keyed by granted principal, and omitted roles mean viewer. */
   access?: { readers?: string[]; readerRoles?: Record<string, ArtifactRole>; project?: string; projectRole?: ArtifactRole };
   publication?: { host: string; token: string; version: number; expiresAt?: number };
@@ -56,7 +59,23 @@ export type ArtifactComment = {
   resolved: boolean;
 };
 
+/** Administrative summary across all current objects. Bytes and files count distinct retained
+ * blob keys across revisions, not orphaned bytes, physical storage billing or page views. */
+export type ArtifactInventoryFilter = {
+  limit?: number; offset?: number; q?: string; owner?: string; assistant?: string; project?: string;
+  kind?: ArtifactInfo["kind"]; from?: number; to?: number; visibility?: "private" | "shared" | "public";
+};
+export type ArtifactInventory = {
+  items: (Pick<ArtifactInfo, "id" | "title" | "kind" | "version" | "createdAt" | "updatedAt"> & {
+    owner: string; assistant?: string; project?: string; shared: boolean; bytes: number; files: number; comments: number;
+    publication?: { host: string; version: number; expiresAt?: number };
+  })[];
+  nextOffset?: number; total: number;
+  stats: { bytes: number; files: number; versions: number; published: number; shared: number; comments: number };
+};
+
 export type ArtifactAction = { who: string } & (
+  | { op: "inventory"; filter: ArtifactInventoryFilter }
   | { op: "comments"; id: string }
   // The channel supplies author from the session. A reply inherits its thread's anchor and version.
   | { op: "comment"; id: string; author: string; text: string; version: number; anchor?: ArtifactAnchor; threadId?: string }
@@ -65,20 +84,21 @@ export type ArtifactAction = { who: string } & (
   | { op: "list"; limit?: number; offset?: number }
   /** Only editors and owners may fetch the editable head. Source never enters the published bundle. */
   | { op: "source"; id: string }
-  | ({ op: "create"; id?: never } & Structured)
+  | ({ op: "create"; id?: never; assistant?: string } & Structured)
   /** Atomically append a rendered revision iff the head is still `expected` and the kind matches. */
   | ({ op: "update"; id: string; expected: number } & Structured)
   | { op: "get" | "unpublish" | "remove"; id: string }
-  /** Owner only. Newest first, `before` exclusive. `revision` includes a temporary private preview. */
+  /** Owner or operator. Newest first, `before` exclusive. `revision` includes a temporary private preview. */
   | { op: "history"; id: string; before?: number; limit?: number }
   | { op: "revision"; id: string; version: number }
-  /** Owner only. Copy an older revision to expected + 1 without changing access or publication. */
+  /** Owner or operator. Copy an older revision to expected + 1 without changing access or publication. */
   | { op: "restore"; id: string; version: number; expected: number }
   | { op: "access"; id: string; access: NonNullable<ArtifactInfo["access"]> }
   | { op: "publish"; id: string; host: string; version: number; expiresAt?: number; rotate?: boolean }
 );
 
 export type ArtifactResult =
+  | { ok: true; inventory: ArtifactInventory }
   | { ok: true; comments: ArtifactComment[]; canComment: boolean }
   | { ok: true; comment: ArtifactComment }
   | { ok: true; resolved: boolean }

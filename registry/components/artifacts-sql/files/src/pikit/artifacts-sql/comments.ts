@@ -36,10 +36,11 @@ export function isCommentAction(action: Action | ArtifactAction): action is Comm
 /** Only after visible() in the same transaction. Never trust roles, authorship or ownership on an action. */
 export async function handleComments(tx: SqlStatements, artifact: Artifact & { role?: string }, a: CommentAction, now: number): Promise<Result> {
   const { id, who } = a;
-  const canComment = artifact.owned || artifact.role === "commenter" || artifact.role === "editor";
+  const manager = artifact.owned || artifact.operator === true;
+  const canComment = manager || artifact.role === "commenter" || artifact.role === "editor";
   if (a.op === "comments") {
     // A new invitation never grants comments (including quotes) on older revisions.
-    const rows = await tx.query<Row>(`SELECT * FROM ${COMMENTS} WHERE id = ? AND (? = 1 OR version = ?) ORDER BY created_at, comment_id`, [id, artifact.owned ? 1 : 0, artifact.version]);
+    const rows = await tx.query<Row>(`SELECT * FROM ${COMMENTS} WHERE id = ? AND (? = 1 OR version = ?) ORDER BY created_at, comment_id`, [id, manager ? 1 : 0, artifact.version]);
     const comments = rows.map((row): Comment => ({
       id: row.comment_id, threadId: row.thread_id, version: row.version,
       ...(row.anchor !== null && { anchor: JSON.parse(row.anchor) }),
@@ -51,7 +52,7 @@ export async function handleComments(tx: SqlStatements, artifact: Artifact & { r
     if (!canComment) return forbidden;
     if (!text(a.text, 2000) || !text(a.author, 128) || !Number.isSafeInteger(a.version) || a.version < 1) return invalid;
     if (a.anchor !== undefined && !validAnchor(a.anchor)) return invalid;
-    if (a.version > artifact.version || (!artifact.owned && a.version !== artifact.version)) return missing;
+    if (a.version > artifact.version || (!manager && a.version !== artifact.version)) return missing;
     let anchor = a.anchor;
     if (a.threadId !== undefined) {
       if (!token(a.threadId) || anchor !== undefined) return invalid;
@@ -73,15 +74,15 @@ export async function handleComments(tx: SqlStatements, artifact: Artifact & { r
   }
   if (!token(a.commentId)) return invalid;
   if (a.op === "resolveComment") {
-    if (!artifact.owned) return forbidden;
+    if (!manager) return forbidden;
     if (typeof a.resolved !== "boolean") return invalid;
     const { changes } = await tx.run(`UPDATE ${COMMENTS} SET resolved = ? WHERE id = ? AND thread_id =
       (SELECT thread_id FROM ${COMMENTS} WHERE id = ? AND comment_id = ?)`, [a.resolved ? 1 : 0, id, id, a.commentId]);
     return changes ? { ok: true, resolved: a.resolved } : missing;
   }
-  const [row] = await tx.query<{ principal: string }>(`SELECT principal FROM ${COMMENTS} WHERE id = ? AND comment_id = ? AND (? = 1 OR version = ?)`, [id, a.commentId, artifact.owned ? 1 : 0, artifact.version]);
+  const [row] = await tx.query<{ principal: string }>(`SELECT principal FROM ${COMMENTS} WHERE id = ? AND comment_id = ? AND (? = 1 OR version = ?)`, [id, a.commentId, manager ? 1 : 0, artifact.version]);
   if (!row) return missing;
-  if (!artifact.owned && row.principal !== who) return forbidden;
+  if (!manager && row.principal !== who) return forbidden;
   await tx.run(`DELETE FROM ${COMMENTS} WHERE id = ? AND comment_id = ?`, [id, a.commentId]);
   return { ok: true, removed: true };
 }
