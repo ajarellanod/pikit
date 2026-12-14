@@ -130,7 +130,8 @@ test("operators manage any artifact but never list or remove it; revisions credi
   const comment = await run({ op: "comment", who: "web:ana", id, version: 1, author: "Ana", text: "Mine" });
   if (!("comment" in comment)) throw new Error("comment failed");
 
-  expect(await run({ op: "get", who: ops, id })).toMatchObject({ artifact: { id, owned: false, operator: true, access: {} } });
+  expect(await run({ op: "get", who: ops, id })).toMatchObject({ artifact: { id, owned: false, operator: true, ownedBy: "web:ana", access: {} } });
+  expect(await run({ op: "get", who: "web:ana", id })).not.toHaveProperty("artifact.ownedBy");
   expect(await run({ op: "source", who: ops, id })).toMatchObject({ source: doc });
   expect(await run({ op: "update", who: ops, id, expected: 1, kind: "document", title: "Plan 2", source: doc })).toMatchObject({ artifact: { version: 2, owned: false } });
   expect(await run({ op: "restore", who: ops, id, version: 1, expected: 2 })).toEqual({ ok: true, restored: 3 });

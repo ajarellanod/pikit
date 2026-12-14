@@ -158,7 +158,10 @@ export async function visible(tx: SqlStatements, caller: Identity, now: number, 
       if (r.kind === "gallery" && !r.summarized && r.has_json) item.uncounted = true;
     }
     if (r.project !== null) item.access = { project: r.project };
-    if (operator) item.operator = true;
+    if (operator) {
+      item.operator = true;
+      item.ownedBy = r.owner;
+    }
     if (!item.owned && !operator) {
       const named = best(grants.filter((grant) => people.includes(grant.principal)).map((grant) => grant.role));
       // The service drops `access.project` after its membership recheck and falls back to `direct`.

@@ -21,6 +21,8 @@ export type Artifact = Omit<Manifest, "files" | "source"> & {
   updatedAt: number;
   owned: boolean;
   operator?: true;
+  /** Operator reads only: the owner's principal. */
+  ownedBy?: string;
   role?: Role;
   /** Only an owner sees readers or publication. Project readers see { project } for rechecks. */
   access?: Access;
