@@ -15,7 +15,7 @@ export function linkedArtifact(href: string, origin: string): string | undefined
 export interface Artifact {
   id: string;
   title: string;
-  kind: "html" | "gallery";
+  kind: "html" | "gallery" | "document" | "design";
   version: number;
   updatedAt: number;
   owner: boolean;
