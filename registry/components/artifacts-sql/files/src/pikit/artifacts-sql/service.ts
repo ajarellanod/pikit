@@ -65,7 +65,7 @@ export function createService(deps: {
     domains,
     async run(action, ctx) {
       const { who } = action;
-      if (!who.startsWith("web:") || who.length === 4) return { ok: false, error: "invalid" };
+      if (!who.startsWith("web:") || who.length === 4 || "also" in action || "projects" in action) return { ok: false, error: "invalid" };
       if (action.op === "list") return list(action, ctx);
       if (action.op === "publish" && !domains.includes(action.host)) return { ok: false, error: "invalid" };
       const projects = action.op === "get" ? await audience(who, action.id, ctx) : [];

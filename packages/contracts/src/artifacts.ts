@@ -3,6 +3,8 @@
  * An agent saves drafts; only the owner's management routes change access or publication. */
 import type { AppContext } from "@pikit/core";
 
+type ArtifactRole = "viewer" | "commenter" | "editor";
+
 export type ArtifactInfo = {
   id: string;
   title: string;
@@ -11,8 +13,13 @@ export type ArtifactInfo = {
   version: number;
   createdAt: number;
   updatedAt: number;
+  /** Only the owner can replace grants, delete or publish. */
   owned: boolean;
-  access?: { readers?: string[]; project?: string };
+  /** Authenticated non-owner's grant on the current revision. Editors may append with an expected version. */
+  role?: ArtifactRole;
+  /** Owner only. Replace with named readers OR a project. Roles never grant access by themselves;
+   * readerRoles is keyed by granted principal, and omitted roles mean viewer. */
+  access?: { readers?: string[]; readerRoles?: Record<string, ArtifactRole>; project?: string; projectRole?: ArtifactRole };
   publication?: { host: string; token: string; version: number; expiresAt?: number };
 };
 

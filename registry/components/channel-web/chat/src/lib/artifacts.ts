@@ -12,6 +12,8 @@ export function linkedArtifact(href: string, origin: string): string | undefined
   return artifactIdOf(url.hash.slice(1));
 }
 
+export type ArtifactRole = "viewer" | "commenter" | "editor";
+
 export interface Artifact {
   id: string;
   title: string;
@@ -19,9 +21,12 @@ export interface Artifact {
   version: number;
   updatedAt: number;
   owner: boolean;
+  role?: ArtifactRole;
   shared?: boolean;
   emails?: string[];
+  readerRoles?: Record<string, ArtifactRole>;
   project?: string;
+  projectRole?: ArtifactRole;
   publication?: { url: string; version: number; expiresAt?: number };
 }
 
@@ -41,6 +46,6 @@ export function accessOf(audience: string, emails: string, project: string) {
 export function visibilityOf(artifact: Artifact, now = Date.now()): string {
   const published = artifact.publication;
   if (published && (published.expiresAt === undefined || published.expiresAt > now)) return `Public v${published.version}`;
-  if (!artifact.owner) return "Shared with you";
+  if (!artifact.owner) return `Shared with you · ${artifact.role ?? "viewer"}`;
   return artifact.shared || artifact.project || artifact.emails?.length ? "Shared privately" : "Private";
 }

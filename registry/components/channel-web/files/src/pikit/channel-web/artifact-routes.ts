@@ -9,10 +9,13 @@ import { API, bodyOf, checked, json, pageOf, Refused, userRoutes } from "./route
 const ROOT = `${API}/artifacts`;
 const BODY = 32 * 1024;
 const DAY = 86_400_000;
+const Role = Type.Union([Type.Literal("viewer"), Type.Literal("commenter"), Type.Literal("editor")]);
 const AccessBody = Type.Object(
   {
     emails: Type.Optional(Type.Array(Type.String({ minLength: 3, maxLength: 254, pattern: "^\\s*[^\\s@]+@[^\\s@]+\\s*$" }), { maxItems: 64 })),
+    readerRoles: Type.Optional(Type.Record(Type.String(), Role, { maxProperties: 64 })),
     project: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+    projectRole: Type.Optional(Role),
   },
   { additionalProperties: false },
 );
@@ -55,21 +58,25 @@ async function account(accounts: Accounts, field: "email" | "id", value: string,
 }
 
 /** Only resolve readers for an owner's detail view. A list needs no accounts calls. */
-async function emailsOf(info: ArtifactInfo, accounts: Accounts, ctx: AppContext): Promise<string[]> {
+async function emailsOf(info: ArtifactInfo, accounts: Accounts, ctx: AppContext) {
+  const readerRoles: Record<string, NonNullable<ArtifactInfo["role"]>> = {};
   const emails = await Promise.all((info.access?.readers ?? []).map(async (reader) => {
     if (!reader.startsWith("web:")) return undefined;
-    return (await account(accounts, "id", reader.slice(4), ctx))?.email;
+    const email = (await account(accounts, "id", reader.slice(4), ctx))?.email.toLowerCase();
+    const role = info.access?.readerRoles?.[reader];
+    if (email && role) readerRoles[email] = role;
+    return email;
   }));
-  return emails.filter((email) => email !== undefined);
+  return { emails: emails.filter((email) => email !== undefined), ...(Object.keys(readerRoles).length && { readerRoles }) };
 }
 
-function shown(info: ArtifactInfo, emails?: string[]) {
+function shown(info: ArtifactInfo, readers?: Awaited<ReturnType<typeof emailsOf>>) {
   const { id, title, kind, version, updatedAt, owned, access, publication } = info;
   const item = { id, title, kind, version, updatedAt, owner: owned };
-  if (!owned) return item;
+  if (!owned) return { ...item, role: info.role };
   return {
     ...item,
-    ...(emails === undefined ? { shared: access?.project !== undefined || (access?.readers?.length ?? 0) > 0 } : { emails }),
+    ...(readers === undefined ? { shared: access?.project !== undefined || (access?.readers?.length ?? 0) > 0 } : { ...readers, projectRole: access?.projectRole }),
     project: access?.project,
     ...(publication !== undefined && {
       publication: { url: `https://${publication.host}/a/p/${publication.token}/`, version: publication.version, expiresAt: publication.expiresAt },
@@ -107,18 +114,27 @@ export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accou
   user(`POST ${ROOT}/:id/access`, async (request, ctx, me) => {
     const { service, who } = forUser(me.id);
     const id = idOf(request);
-    const { emails, project } = checked(AccessBody, await bodyOf(request, BODY));
+    const { emails, project, readerRoles, projectRole } = checked(AccessBody, await bodyOf(request, BODY * 2));
     if (project === undefined && emails === undefined) throw new Refused(400, "invalid_request", "give a project or email addresses");
     if (project !== undefined && emails?.length) throw new Refused(400, "invalid_request", "choose a project or email addresses, not both");
+    const addresses = new Set((emails ?? []).map((each) => each.trim().toLowerCase()));
+    if ((projectRole !== undefined && project === undefined) || (readerRoles !== undefined &&
+        (!addresses.size || Object.keys(readerRoles).some((email) => !addresses.has(email))))) {
+      throw new Refused(400, "invalid_request", "assign roles only to the selected project or email addresses");
+    }
     // Do not let a non-owner probe which addresses have accounts.
     if (!(await get(service, who, id, ctx)).owned) throw new Refused(403, "forbidden", "only the owner may change this artifact");
     const readers: string[] = [];
-    for (const email of new Set((emails ?? []).map((each) => each.trim().toLowerCase()))) {
+    const roles: Record<string, NonNullable<ArtifactInfo["role"]>> = {};
+    for (const email of addresses) {
       const found = await account(options.accounts(), "email", email, ctx);
       if (found === undefined) throw new Refused(400, "invalid_request", "every address must belong to a verified chat user");
-      readers.push(`web:${found.id}`);
+      const reader = `web:${found.id}`;
+      readers.push(reader);
+      if (readerRoles?.[email]) roles[reader] = readerRoles[email];
     }
-    const access = project !== undefined ? { project } : readers.length > 0 ? { readers } : {};
+    const access = project !== undefined ? { project, ...(projectRole && { projectRole }) }
+      : readers.length > 0 ? { readers, ...(readerRoles && { readerRoles: roles }) } : {};
     await run(service, { op: "access", who, id, access }, ctx);
     return json(200, { ok: true });
   });

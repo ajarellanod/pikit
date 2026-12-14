@@ -33,7 +33,7 @@ function setupService(pikit: Pikit, config: Static<typeof Config>) {
   pikit.provide("artifacts", service);
   pikit.provideKeyed("http.route", "GET /artifact-content/*", contentRoute({ ...common, audience }));
   return {
-    ask, blob, origin: () => origin,
+    ask, audience, blob, origin: () => origin,
     async start() {
       const app = new URL((await secrets.get().get(config.publicUrlKey)) || "http://localhost:8787");
       if (app.protocol !== "https:" && !(app.protocol === "http:" && ["localhost", "127.0.0.1"].includes(app.hostname))) throw new Error("artifacts-sql: invalid application origin");
@@ -59,7 +59,7 @@ export default defineComponent({
   name: "artifacts-sql",
   config: Config,
   setup(pikit, config) {
-    const { start, ask, blob, origin } = setupService(pikit, config);
+    const { start, ask, audience, blob, origin } = setupService(pikit, config);
     const sql = pikit.use("storage.sql");
     const inbox = pikit.use("actor.inbox");
     pikit.use("execution");
@@ -69,7 +69,11 @@ export default defineComponent({
       blob, origin, within: (context) => app.derive(() => context),
       async save({ id, version, ...manifest }, ctx) {
         const who = await webCaller(ctx);
-        const result = await ask(id === undefined ? { op: "create", who, manifest } : { op: "revise", who, id, expected: version ?? 0, manifest }, ctx).catch(() => {
+        // Recheck after upload, never use the conversation's project or a cached listing as a grant.
+        const action: Action = id === undefined ? { op: "create", who, manifest } : {
+          op: "revise", who, id, expected: version ?? 0, manifest, projects: await audience(who, id, ctx),
+        };
+        const result = await ask(action, ctx).catch(() => {
           throw new ArtifactSaveUncertain("artifact_save: the confirmation was lost; check your library before retrying");
         });
         if (!result.ok) throw new Error(`artifact_save: ${result.error}`);

@@ -1,10 +1,13 @@
 /** Internal JSON RPC only. The caller authenticates identities and project membership,
  * chooses a configured host, and supplies private blob keys from completed uploads. */
+import type { ArtifactInfo } from "@pikit/contracts";
+
 export type Identity = { who: string; also?: string[]; projects?: string[] };
 export type ArtifactFile = { path: string; key: string; size: number; type: string };
 export type Manifest = { title: string; kind: "html" | "gallery"; entry: string; files: ArtifactFile[] };
 /** Replace the whole audience. {} means private; readers and project are mutually exclusive. */
-export type Access = { readers?: string[]; project?: string };
+export type Access = NonNullable<ArtifactInfo["access"]>;
+export type Role = NonNullable<ArtifactInfo["role"]>;
 /** expiresAt and other timestamps are epoch milliseconds. */
 export type Publication = { host: string; token: string; version: number; expiresAt?: number };
 export type Artifact = Omit<Manifest, "files"> & {
@@ -13,6 +16,7 @@ export type Artifact = Omit<Manifest, "files"> & {
   createdAt: number;
   updatedAt: number;
   owned: boolean;
+  role?: Role;
   /** Only an owner sees readers or publication. Project readers see { project } for rechecks. */
   access?: Access;
   publication?: Publication;

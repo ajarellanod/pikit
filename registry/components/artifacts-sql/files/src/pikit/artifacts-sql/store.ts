@@ -1,6 +1,6 @@
 /** Only metadata lives here. The trusted uploader has already written immutable private blobs. */
 import { blobKeyProblem, isJsonObject, mediaTypeOf, type SqlDatabase, type SqlStatements } from "@pikit/contracts";
-import type { Action, Artifact, ArtifactFile, Identity, Manifest, Result } from "./types.ts";
+import type { Action, Artifact, ArtifactFile, Identity, Manifest, Result, Role } from "./types.ts";
 
 const ITEMS = "artifacts_sql_items";
 const VERSIONS = "artifacts_sql_versions";
@@ -19,6 +19,18 @@ const schema = [
     path TEXT NOT NULL, key TEXT NOT NULL, size BIGINT NOT NULL, type TEXT NOT NULL, PRIMARY KEY (id, version, path))`,
 ];
 
+/** Upgrade v1 grants in place. DDL and marker commit together, including on the first cold start. */
+async function initialize(tx: SqlStatements) {
+  for (const statement of schema) await tx.run(statement);
+  await tx.run(`CREATE TABLE IF NOT EXISTS artifacts_sql_migrations (name TEXT PRIMARY KEY)`);
+  if (!(await tx.query(`SELECT name FROM artifacts_sql_migrations WHERE name = 'roles'`)).length) {
+    await tx.run(`ALTER TABLE ${READERS} ADD COLUMN role TEXT NOT NULL DEFAULT 'viewer'`);
+    await tx.run(`ALTER TABLE ${ITEMS} ADD COLUMN project_role TEXT NOT NULL DEFAULT 'viewer'`);
+    await tx.run(`INSERT INTO artifacts_sql_migrations (name) VALUES ('roles')`);
+  }
+}
+
+const isRole = (role: unknown): role is Role => role === "viewer" || role === "commenter" || role === "editor";
 const invalid = { ok: false, error: "invalid" } as const;
 const missing = { ok: false, error: "not_found" } as const;
 const forbidden = { ok: false, error: "forbidden" } as const;
@@ -65,6 +77,7 @@ async function append(tx: SqlStatements, id: string, n: number, m: Manifest, now
 
 type Head = Omit<Manifest, "files"> & {
   id: string; owner: string; version: number; created_at: number; updated_at: number; project: string | null;
+  project_role: Role;
   host: string | null; token: string | null; pinned: number | null; expires_at: number | null;
 };
 const marks = (values: string[]) => values.map(() => "?").join(",");
@@ -97,17 +110,27 @@ async function visible(tx: SqlStatements, caller: Identity, now: number, id?: st
     }
     if (batch.length < size) break;
   }
-  const ownedIds = rows.filter((r) => people.includes(r.owner) && r.project === null).map((r) => r.id);
-  const readers = ownedIds.length ? await tx.query<{ id: string; principal: string }>(
-    `SELECT id, principal FROM ${READERS} WHERE id IN (${marks(ownedIds)}) ORDER BY principal`, ownedIds,
+  const namedIds = rows.filter((r) => r.project === null).map((r) => r.id);
+  const readers = namedIds.length ? await tx.query<{ id: string; principal: string; role: Role }>(
+    `SELECT id, principal, role FROM ${READERS} WHERE id IN (${marks(namedIds)}) ORDER BY principal`, namedIds,
   ) : [];
   return rows.map((r) => {
     const { id, title, entry, kind, version, created_at: createdAt, updated_at: updatedAt } = r;
     const item: Artifact = { id, title, entry, kind, version, createdAt, updatedAt, owned: people.includes(r.owner) };
+    const grants = readers.filter((row) => row.id === id);
     if (r.project !== null) item.access = { project: r.project };
-    if (item.owned) {
-      const shared = readers.filter((row) => row.id === id).map((row) => row.principal);
-      item.access ??= shared.length ? { readers: shared } : {};
+    if (!item.owned) {
+      if (r.project !== null) item.role = r.project_role;
+      else {
+        const roles = grants.filter((grant) => people.includes(grant.principal)).map((grant) => grant.role);
+        item.role = roles.includes("editor") ? "editor" : roles.includes("commenter") ? "commenter" : "viewer";
+      }
+    } else {
+      if (item.access) item.access.projectRole = r.project_role;
+      else item.access = grants.length ? {
+        readers: grants.map((grant) => grant.principal),
+        readerRoles: Object.fromEntries(grants.map(({ principal, role }) => [principal, role])),
+      } : {};
       if (r.host && r.token && r.pinned && (r.expires_at === null || r.expires_at > now)) {
         item.publication = { host: r.host, token: r.token, version: r.pinned, ...(r.expires_at !== null && { expiresAt: r.expires_at }) };
       }
@@ -165,15 +188,17 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
   const [artifact] = await visible(tx, a, now, id);
   if (!artifact) return missing;
   if (a.op === "get") return { ok: true, artifact };
-  if (a.op === "resolve") return version(a.version) ? resolve(tx, a, now) : invalid;
-  if (a.op === "files") {
+  if (a.op === "resolve" || a.op === "files") {
     if (!version(a.version)) return invalid;
+    // A new invitation must not unlock old content, even through an outstanding preview ticket.
+    if (!artifact.owned && a.version !== artifact.version) return missing;
+    if (a.op === "resolve") return resolve(tx, a, now);
     const [meta] = await tx.query<Omit<Manifest, "files">>(`SELECT title, kind, entry FROM ${VERSIONS} WHERE id = ? AND version = ?`, [id, a.version]);
     if (!meta) return missing;
     const files = await tx.query<ArtifactFile>(`SELECT path, key, size, type FROM ${FILES} WHERE id = ? AND version = ? ORDER BY position`, [id, a.version]);
     return { ok: true, manifest: { ...meta, files } };
   }
-  if (!artifact.owned) return forbidden;
+  if (!artifact.owned && !(a.op === "revise" && artifact.role === "editor")) return forbidden;
   switch (a.op) {
     case "revise":
       if (!version(a.expected) || !version(a.expected + 1) || !complete(a.manifest)) return invalid;
@@ -181,16 +206,22 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
       await append(tx, id, a.expected + 1, a.manifest, now, a.who);
       break;
     case "access": {
-      if (!isJsonObject(a.access) || Object.keys(a.access).some((k) => k !== "readers" && k !== "project")) return invalid;
-      const { project, readers = [] } = a.access;
+      if (!isJsonObject(a.access) || Object.keys(a.access).some((k) => !["readers", "readerRoles", "project", "projectRole"].includes(k))) return invalid;
+      const { project, projectRole, readers = [], readerRoles } = a.access;
       if (!ids(readers, 64) || new Set(readers).size !== readers.length) return invalid;
+      if (readerRoles !== undefined && (!isJsonObject(readerRoles) || !readers.length ||
+          Object.entries(readerRoles).some(([person, role]) => !readers.includes(person) || !isRole(role)))) return invalid;
+      if (projectRole !== undefined && (project === undefined || !isRole(projectRole))) return invalid;
       if (project !== undefined) {
         if (!text(project) || a.access.readers !== undefined) return invalid;
         if (!a.projects?.includes(project)) return forbidden;
       }
       await tx.run(`DELETE FROM ${READERS} WHERE id = ?`, [id]);
-      for (const person of readers) await tx.run(`INSERT INTO ${READERS} (id, principal) VALUES (?, ?)`, [id, person]);
-      await tx.run(`UPDATE ${ITEMS} SET project = ?, updated_at = ? WHERE id = ?`, [project ?? null, now, id]);
+      for (const person of readers) {
+        const role = readerRoles && Object.hasOwn(readerRoles, person) ? readerRoles[person]! : "viewer";
+        await tx.run(`INSERT INTO ${READERS} (id, principal, role) VALUES (?, ?, ?)`, [id, person, role]);
+      }
+      await tx.run(`UPDATE ${ITEMS} SET project = ?, project_role = ?, updated_at = ? WHERE id = ?`, [project ?? null, projectRole ?? "viewer", now, id]);
       break;
     }
     case "publish": {
@@ -219,7 +250,7 @@ export function createArtifactStore(db: SqlDatabase) {
   return {
     async run(action: Action): Promise<Result> {
       const result = await db.transaction(async (tx) => {
-        if (!ready) for (const statement of schema) await tx.run(statement);
+        if (!ready) await initialize(tx);
         return execute(tx, action);
       });
       ready = true;
