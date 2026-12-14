@@ -5,10 +5,23 @@ import { Button } from "@/components/bui/Button";
 import { Field } from "@/components/bui/Field";
 import { Dialog } from "@/components/chat/dialog";
 import { FormNote } from "@/components/chat/field";
-import { type ArtifactDetail, accessOf, artifactPath } from "@/lib/artifacts";
+import { type ArtifactDetail, type ArtifactRole, accessOf, artifactPath } from "@/lib/artifacts";
 import { request } from "@/lib/client";
 import { asError } from "@/lib/errors";
 import { useProjects } from "@/lib/projects";
+
+function RolePicker({ label, role, disabled, change }: { label: string; role: ArtifactRole; disabled: boolean; change: (value: ArtifactRole) => void }) {
+  return (
+    <label className="flex min-w-0 items-center gap-2 text-[13px]">
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{label}</span>
+      <select className="control w-auto appearance-auto" value={role} disabled={disabled} onChange={(event) => change(event.target.value as ArtifactRole)}>
+        <option value="viewer">Viewer</option>
+        <option value="commenter">Commenter</option>
+        <option value="editor">Editor</option>
+      </select>
+    </label>
+  );
+}
 
 function CopyLink({ label, url }: { label: string; url: string }) {
   const field = useRef<HTMLInputElement>(null);
@@ -39,14 +52,21 @@ export function ArtifactShare({ detail, loading, reload, close }: { detail: Arti
   const saved = artifact.project ? "project" : artifact.emails?.length ? "people" : "private";
   const [audience, setAudience] = useState(saved);
   const [emails, setEmails] = useState(artifact.emails?.join(",") ?? "");
+  const [roles, setRoles] = useState(artifact.readerRoles ?? {});
   const [project, setProject] = useState(artifact.project ?? "");
+  const [projectRole, setProjectRole] = useState<ArtifactRole>(artifact.projectRole ?? "viewer");
   const [domain, setDomain] = useState("");
   const [days, setDays] = useState(publication?.expiresAt ? "7" : "");
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string>();
   const [status, setStatus] = useState<string>();
   const busy = loading || saving;
-  const changed = audience !== saved || (audience === "project" && project !== artifact.project) || (audience === "people" && emails !== artifact.emails?.join(","));
+  const access = accessOf(audience, emails, project, roles, projectRole);
+  const recipients = "emails" in access ? access.emails : [];
+  const changed = audience !== saved ||
+    (audience === "project" && (project !== artifact.project || projectRole !== (artifact.projectRole ?? "viewer"))) ||
+    (audience === "people" && (recipients.length !== artifact.emails?.length || recipients.some((email) =>
+      !artifact.emails?.includes(email) || (roles[email] ?? "viewer") !== (artifact.readerRoles?.[email] ?? "viewer"))));
   const member = choices.some((item) => item.id === project);
   const expired = publication?.expiresAt !== undefined && publication.expiresAt <= Date.now();
 
@@ -57,9 +77,8 @@ export function ArtifactShare({ detail, loading, reload, close }: { detail: Arti
     setStatus(undefined);
     try {
       if (action === "access") {
-        const access = accessOf(audience, emails, project);
         await request("POST", `${path}/access`, access);
-        if (access.emails) setEmails(access.emails.join(","));
+        if ("emails" in access) setEmails(access.emails.join(","));
         setStatus("Chat access saved.");
       } else if (action === "publish") {
         await request("POST", `${path}/publish`, { domain, version: artifact.version, ...(days && { expiresDays: Number(days) }) });
@@ -95,10 +114,16 @@ export function ArtifactShare({ detail, loading, reload, close }: { detail: Arti
             {(control) => <input {...control} type="email" multiple required className="control" disabled={busy} value={emails} onChange={(event) => setEmails(event.target.value)} placeholder="name@example.com" />}
           </Field>
         )}
+        {recipients.map((email) => email.includes("@") && (
+          <RolePicker key={email} label={email} role={roles[email] ?? "viewer"} disabled={busy} change={(role) => setRoles({ ...roles, [email]: role })} />
+        ))}
         {audience === "project" && (
           <Field label="Project" hint={projects.error?.message ?? (projects.items && choices.length === 0 ? "You have no active projects." : "Every member of this project can open the artifact.")}>
             {(control) => (
-              <select {...control} required className="control appearance-auto" value={project} disabled={busy} onChange={(event) => setProject(event.target.value)}>
+              <select {...control} required className="control appearance-auto" value={project} disabled={busy} onChange={(event) => {
+                setProject(event.target.value);
+                setProjectRole(event.target.value === artifact.project ? artifact.projectRole ?? "viewer" : "viewer");
+              }}>
                 <option value="">Select a project</option>
                 {project && !member && <option value={project} disabled>{projects.items ? "Project unavailable" : "Loading…"}</option>}
                 {choices.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -106,6 +131,8 @@ export function ArtifactShare({ detail, loading, reload, close }: { detail: Arti
             )}
           </Field>
         )}
+        {audience === "project" && project && <RolePicker label="Project members" role={projectRole} disabled={busy || !member} change={setProjectRole} />}
+        {audience !== "private" && <p className="text-[12px] text-ink-3">Commenters can leave feedback. Editors can also save new versions. Only you can share, publish or delete.</p>}
         <CopyLink label="Chat link" url={`${window.location.origin}/chat/#${path}`} />
         <div className="flex items-center justify-end gap-3">
           {changed && !busy && <span className="text-[12px] text-ink-3">Unsaved changes</span>}

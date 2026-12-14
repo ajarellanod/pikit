@@ -37,9 +37,13 @@ export interface ArtifactDetail {
 }
 
 /** The access endpoint replaces the entire audience. Never send a hidden field from another choice. */
-export function accessOf(audience: string, emails: string, project: string) {
-  if (audience === "project") return { project };
-  if (audience === "people") return { emails: [...new Set(emails.split(",").map((email) => email.trim().toLowerCase()).filter(Boolean))] };
+export function accessOf(audience: string, emails: string, project: string, roles: Record<string, ArtifactRole> = {}, projectRole: ArtifactRole = "viewer") {
+  if (audience === "project") return { project, ...(projectRole !== "viewer" && { projectRole }) };
+  if (audience === "people") {
+    const addresses = [...new Set(emails.split(",").map((email) => email.trim().toLowerCase()).filter(Boolean))];
+    const grants = addresses.filter((email) => Object.hasOwn(roles, email) && roles[email] !== "viewer");
+    return { emails: addresses, ...(grants.length > 0 && { readerRoles: Object.fromEntries(grants.map((email) => [email, roles[email]])) }) };
+  }
   return { emails: [] };
 }
 
