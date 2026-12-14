@@ -3,6 +3,7 @@ import type { JsonValue } from "@pikit/contracts";
 import Type, { type Static } from "typebox";
 import { webCaller } from "./caller.ts";
 import { contentRoute } from "./content.ts";
+import { guestClient, handleGuest, type GuestCall, type GuestAnswer } from "./guests.ts";
 import { type Ask, createService } from "./service.ts";
 import { createArtifactStore } from "./store.ts";
 import { createTickets, type Tickets } from "./tickets.ts";
@@ -11,6 +12,7 @@ import { ArtifactSaveUncertain, createArtifactTool } from "./upload.ts";
 
 const KEY = "artifacts-sql:index";
 const CALL = "artifacts-sql.run";
+const GUEST = "artifacts-sql.guests";
 const Config = Type.Object({
   domains: Type.Array(Type.String({ minLength: 1, maxLength: 253 }), { default: [], uniqueItems: true }),
   publicUrlKey: Type.String({ default: "PIKIT_PUBLIC_URL" }),
@@ -30,6 +32,7 @@ function setupService(pikit: Pikit, config: Static<typeof Config>) {
   const blob = () => blobs.get().namespace("artifacts-sql");
   const common = { ask, domains, blob, tickets: () => tickets };
   const { service, audience } = createService({ ...common, projects: () => projects.get(), principals: () => principals.get() });
+  service.guests = guestClient(async (action, ctx) => await mailbox.get().call(KEY, GUEST, action, ctx) as GuestAnswer, common.tickets, domains[0]!);
   pikit.provide("artifacts", service);
   pikit.provideKeyed("http.route", "GET /artifact-content/*", contentRoute({ ...common, audience }));
   return {
@@ -60,6 +63,7 @@ export default defineComponent({
   config: Config,
   setup(pikit, config) {
     const { start, ask, blob, origin } = setupService(pikit, config);
+    const email = pikit.useOptional("email.send");
     const sql = pikit.use("storage.sql");
     const inbox = pikit.use("actor.inbox");
     pikit.use("execution");
@@ -83,10 +87,15 @@ export default defineComponent({
         await start();
         app = ctx.derive(() => BACKGROUND_CONTEXT);
         let store: ReturnType<typeof createArtifactStore> | undefined;
-        inbox.get().answer(CALL, async (key, message) => {
+        function index(key: string) {
           if (key !== KEY) throw new Error("artifacts-sql: wrong actor");
-          store ??= createArtifactStore(sql.get());
-          return await store.run(message as unknown as Action) as unknown as JsonValue;
+          return store ??= createArtifactStore(sql.get());
+        }
+        inbox.get().answer(GUEST, async (key, message, ctx) => handleGuest(index(key).transaction, origin(), email.get(), message as GuestCall, ctx));
+        inbox.get().answer(CALL, async (key, message) => {
+          const action = message as unknown as Action;
+          if (action?.op === "resolve" && "guest" in action && (!email.get() || !origin().startsWith("https://"))) return { ok: false, error: "not_found" };
+          return await index(key).run(action) as unknown as JsonValue;
         });
       },
     };
