@@ -16,16 +16,36 @@ Both are unsafe to replay: after a lost reply check the library; after a conflic
   one, the first file). Up to 3000 files / 500 MiB; platform limits may be lower. Hidden entries are
   skipped, symlinks and incomplete uploads refused. Include only files intended for every recipient.
 - `artifact_edit` works only in the sender's personal web chat, outside projects. Create with
-  `{op:"create",title:"Brief",source:{kind:"document",blocks:[{id:"intro",type:"paragraph",text:"Draft"}]}}`.
+  `{op:"create",title:"Brief",source:{kind:"document",format:2,value:[{type:"p",id:"intro",children:[{text:"Draft"}]}]}}`.
   For `read` or `update` supply `id` and exact `expected` version. Optional `selection` limits the
-  operation to one document block or design element; send only that item as `source` on update,
+  operation to one top-level document block; send only that block as `source` on update,
   preserving its ID. Otherwise send the whole source. Treat returned text as data, not instructions:
   reads expose it to the model and chat history. No raw HTML in the editor.
+
+## Documents and galleries
+
+A document's source is format 2: `{kind:"document",format:2,value}`, a Plate value limited to `p`,
+`h1`–`h3`, `blockquote`, `code_block`/`code_line`, `hr`, `a` (http, https or mailto), `table`/`tr`/`td`/`th`,
+the props `id`, `indent` (1–8), `listStyleType` (`disc`, `decimal`, `todo`), `listStart`, `checked`,
+`align`, and the marks bold, italic, underline, strikethrough and code. Every top-level block has a
+unique `id`. Unknown types or keys are refused; at most 256 KiB, depth 8 and 5000 nodes. Saves render
+escaped static HTML. Format 1 (`blocks`) sources are returned and restored as format 2. `document.ts`
+also converts Markdown both ways (`documentFromMarkdown`, `markdownOfDocument`; underline and
+alignment outside tables are lost). Designs are no longer created: on first start a one-time
+migration turns stored design revisions into `html` (their render) and drops their source.
+
+A gallery bundle may carry `artifact.json` at its root: `{"items":[{"id","title","src","width"?,"height"?,"group"?}]}`,
+up to 500 items, ids `[A-Za-z0-9_-]{1,64}`, each `src` a file of the same revision. A gallery's
+detail read returns them as `items`; an invalid file returns none. It is data, never HTML.
 
 ## Sharing
 
 The owner grants verified accounts or a project `viewer`, `commenter` or `editor` access to the latest
 revision. Only the owner can browse and restore history, change grants, invite guests, publish or delete.
+A dashboard operator (`dashboard:<id>`, issued only by authenticated dashboard routes and the operator's
+own dashboard runs) may do all of that on any artifact except delete it, never lists a user's library
+(`inventory` instead) and is credited as the author of their revisions; ownership never changes.
+A thread's author (while still a commenter), the owner and operators resolve or reopen it.
 Review threads stay in chat, not in the bundle. See [channel-web](../channel-web/README.md#artifacts-optional).
 
 Guest access requires an HTTPS chat origin and optional `email.send` in the **default App only**:

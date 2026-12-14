@@ -16,20 +16,27 @@ participants get no automatic grant. Signed-in collaborators follow the latest s
 | Commenter | Also start threads and reply to open ones. |
 | Editor | Also read the current structured source and append revisions, including via an enabled agent tool. |
 | Owner | Also see all revisions and threads, restore, moderate, change access, invite guests, publish and delete. |
+| Dashboard operator | Everything the owner can on any artifact except delete; browses all of them in the inventory, never through a user's library. Their revisions are credited to them; ownership stays. |
 
-Threads stay on their revision. A gallery item, design layer or document block ID is an optional text
-anchor, not a command to the preview. A reply inherits that anchor. Authors can delete their own visible
-messages without deleting replies. Only the owner can resolve or reopen a thread. Limit: 200 messages
+Threads stay on their revision. A gallery item or document block ID, or a point on an HTML page
+(`{kind:"page",target:"page",x,y,w?,sy?}`: fractions of the frame, its width in px and the page's
+scroll fraction), is an optional anchor, not a command to the preview. Older design-layer anchors stay
+readable; new ones are refused. A reply inherits that anchor. Authors can delete their own visible
+messages without deleting replies. The thread's author (while a commenter), the owner and operators
+can resolve or reopen it. Limit: 200 messages
 across the artifact, 2000 characters each. Guest and public previews never include review threads.
 
 ## Saving and restoring
 
 - `artifact_save` saves a dedicated workspace directory as `html` or `gallery`. The preview contains
   **all** included files. It is not an editable document inferred from arbitrary HTML.
-- Create a `document` or `design` in the library or use `artifact_edit` in a personal web chat.
-  Documents have up to 500 heading, paragraph, bullet or numbered blocks. Designs have up to 200 text,
-  rectangle or ellipse layers on a 64–4096 px canvas per axis. Both accept at most 256 KiB of validated
-  JSON. The tool can read or replace one item by ID. The provider renders escaped text and stores
+- A gallery may include `artifact.json` listing its pieces (`items`: id, title, file, optional size and
+  group); the detail view returns them for review pins and a piece strip.
+- Create a `document` in the library or use `artifact_edit` in a personal web chat. Its source is a
+  format 2 Plate value from a fixed allowlist (paragraphs, three heading levels, indent lists and task
+  lists, quotes, code blocks, rules, links, tables, five marks), at most 256 KiB, depth 8 and 5000
+  nodes. Older block documents open as format 2; stored canvas designs became `html` revisions.
+  The tool can read or replace one block by ID. The provider renders escaped text and stores
   editable source separately, never as a downloadable file in the render.
 - `artifacts-sql:index` commits a complete revision in SQL after staging immutable bytes in `storage.blob`.
   A stale version conflicts; there is no real-time merge. Restoring an older version appends a new one

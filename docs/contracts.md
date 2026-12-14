@@ -1228,15 +1228,21 @@ name, never a page or model. `run` checks ownership, named grants or current pro
   or `project` with `projectRole`. A role alone grants nothing. Non-owners see their `role`, not the
   audience or publication. A viewer (default) sees the current revision and its comments; a commenter
   can also post and reply; an editor can also read structured `source` and append revisions.
-- `create` and `update` take a title, kind (`document` or `design`) and validated JSON source.
+- `dashboard:<operator>` principals come only from trusted dashboard ingress. They may do what an owner
+  does on any artifact except `remove`; they cannot `list` and use `inventory` (all objects, filtered,
+  no bearer tokens or keys). Their revisions record them as author; ownership never changes.
+- `create` and `update` take a title, kind `document` and a format 2 source (an allowlisted Plate
+  value; format 1 sources are returned migrated). Designs are no longer created.
   `update` keeps the kind and requires `expected` to match the head or returns `conflict`. The
   source stays separate from the render. Workspace bundles and blob keys are provider concerns.
 - `comments` returns messages and `canComment`. Replies inherit the thread's revision and optional
-  anchor. Authors may delete their own visible messages; the owner may delete any, resolve or reopen
-  threads and see earlier revisions' comments. Deleting one message preserves the others.
-- Owner only: `history` (newest first, `before` exclusive), `revision` with a private preview, and
+  anchor (`gallery`, `document` or `page`; stored `design` anchors are only read). Authors may delete
+  their own visible messages; a thread's author (still a commenter), the owner and operators resolve or
+  reopen it; the owner and operators delete any message and see earlier revisions' comments.
+- A gallery's `get` carries `items` from the bundle's validated `artifact.json`, as plain data. Deleting one message preserves the others.
+- Owner or operator: `history` (newest first, `before` exclusive), `revision` with a private preview, and
   `restore` of an older version as `expected + 1` without changing grants or publication. Only the
-  owner changes access, publishes, unpublishes or removes the artifact.
+  owner or an operator changes access, publishes or unpublishes; only the owner removes the artifact.
 - `domains` lists isolated content hosts. `preview` issues a temporary bearer URL for one revision;
   each file request rechecks access. Optional `guests` lets the owner list, invite and revoke. A
   recipient redeems an emailed single-use code for a read-only preview, not an account or session.
