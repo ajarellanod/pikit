@@ -1,11 +1,11 @@
-/** Only session-authenticated chat routes. Neither a public token nor a preview ticket grants access. */
+/** Only authenticated routes (a chat session, or an operator's on the dashboard's). Neither a public
+ * token nor a preview ticket grants access. */
 import type { AppContext } from "@pikit/core";
 import type { ArtifactAction, ArtifactInfo, ArtifactMention, ArtifactResult, Artifacts } from "@pikit/contracts";
+import type { ArtifactRoute } from "./artifact-routes.ts";
 import type { AccountUser } from "./accounts/types.ts";
 import Type from "typebox";
-import { API, bodyOf, checked, json, Refused, type UserRoute } from "./routes.ts";
-
-const ROOT = `${API}/artifacts/:id/comments`;
+import { bodyOf, checked, json, Refused } from "./routes.ts";
 const strict = { additionalProperties: false };
 const coordinate = Type.Optional(Type.Number({ minimum: 0, maximum: 1 }));
 const fraction = Type.Number({ minimum: 0, maximum: 1 });
@@ -47,22 +47,21 @@ export function displayName(user: Pick<AccountUser, "name">): string | undefined
   return name && name.length <= 128 && !name.includes("@") && !/[\p{Cc}\p{Cs}]/u.test(name) ? name : undefined;
 }
 
-export function provideArtifactComments(user: UserRoute, { forUser, idOf, run, account, shown }: {
-  forUser(userId: string): { service: Artifacts; who: string };
+/** `root`: the artifacts' path (`/chat/api/artifacts`, `/admin/api/artifacts`); the comment id is segment 6 of both. */
+export function provideArtifactComments(route: ArtifactRoute, root: string, { idOf, run, account, shown }: {
   idOf(request: Request): string;
   run(service: Artifacts, action: ArtifactAction, ctx: AppContext): Promise<Extract<ArtifactResult, { ok: true }>>;
   /** A verified, unbanned chat account by id. */
   account(id: string, ctx: AppContext): Promise<AccountUser | undefined>;
   shown(info: ArtifactInfo): unknown;
 }) {
-  user(`GET ${ROOT}`, async (request, ctx, me) => {
-    const { service, who } = forUser(me.id);
+  const ROOT = `${root}/:id/comments`;
+  route(`GET ${ROOT}`, async (request, ctx, { service, who }) => {
     const result = await run(service, { op: "comments", id: idOf(request), who }, ctx);
     if (!("comments" in result)) throw new Error("artifacts: expected comments");
     return json(200, { comments: result.comments, canComment: result.canComment });
   });
-  user(`POST ${ROOT}`, async (request, ctx, me) => {
-    const { service, who } = forUser(me.id);
+  route(`POST ${ROOT}`, async (request, ctx, { service, who, author }) => {
     const { version, text, threadId, anchor, mentions, suggestion } = checked(Create, await bodyOf(request, 64 * 1024));
     if (!text.trim() || (threadId && anchor) || (anchor && anchor.kind !== "page" && ((anchor.x === undefined) !== (anchor.y === undefined) || !anchor.target.trim() || anchor.quote?.trim() === ""))) {
       throw new Refused(400, "invalid_request", "invalid comment or anchor");
@@ -70,8 +69,6 @@ export function provideArtifactComments(user: UserRoute, { forUser, idOf, run, a
     if (suggestion && (threadId || anchor?.kind !== "document" || anchor.target !== suggestion.target || !suggestion.markdown.trim())) {
       throw new Refused(400, "invalid_request", "a suggestion needs a document anchor on the same block");
     }
-    // Do not use email addresses as fallback display names.
-    const author = displayName(me) ?? "Collaborator";
     const id = idOf(request);
     // Names come from the accounts, never from the page; unknown accounts are dropped.
     const named: ArtifactMention[] = [];
@@ -88,21 +85,18 @@ export function provideArtifactComments(user: UserRoute, { forUser, idOf, run, a
     // `mentioned`: the people kept, for a notification; the author is never among them.
     return json(201, { comment: result.comment, mentioned: result.mentioned ?? [] });
   });
-  user(`POST ${ROOT}/:comment/apply`, async (request, ctx, me) => {
-    const { service, who } = forUser(me.id);
+  route(`POST ${ROOT}/:comment/apply`, async (request, ctx, { service, who }) => {
     const { expected } = checked(Apply, await bodyOf(request, 1024));
     const result = await run(service, { op: "applySuggestion", id: idOf(request), who, commentId: commentIdOf(request), expected }, ctx);
     if (!("artifact" in result)) throw new Error("artifacts: expected a revision");
     return json(200, { artifact: shown(result.artifact), coalesced: result.coalesced === true });
   });
-  user(`POST ${ROOT}/:comment/resolve`, async (request, ctx, me) => {
-    const { service, who } = forUser(me.id);
+  route(`POST ${ROOT}/:comment/resolve`, async (request, ctx, { service, who }) => {
     const { resolved } = checked(Resolve, await bodyOf(request, 1024));
     await run(service, { op: "resolveComment", id: idOf(request), who, commentId: commentIdOf(request), resolved }, ctx);
     return json(200, { ok: true });
   });
-  user(`DELETE ${ROOT}/:comment`, async (request, ctx, me) => {
-    const { service, who } = forUser(me.id);
+  route(`DELETE ${ROOT}/:comment`, async (request, ctx, { service, who }) => {
     await run(service, { op: "deleteComment", id: idOf(request), who, commentId: commentIdOf(request) }, ctx);
     return json(200, { ok: true });
   });

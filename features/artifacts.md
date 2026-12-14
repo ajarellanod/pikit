@@ -19,6 +19,12 @@ participants get no automatic grant. Signed-in collaborators follow the latest s
 | Owner | Also see all threads and revision authors, download older revisions, restore, moderate, change access, invite guests, publish and delete. |
 | Dashboard operator | Everything the owner can on any artifact except delete; browses all of them in the inventory, never through a user's library. Their revisions are credited to them; ownership stays. |
 
+Operators work at `/admin/api/artifacts*` (channel-web, behind `admin.auth`), always as
+`dashboard:<operator id>`: the chat's routes on one artifact with the same JSON (the view says
+`operator: true` and who owns it, never that the operator does), and an inventory with filters
+(owner, assistant, project, kind, dates, visibility) and totals in place of a library. There is no
+operator removal route. See [operator routes](../registry/components/channel-web/README.md#operator-routes).
+
 Threads stay on their revision. A gallery item or document block ID, or a point on an HTML page
 (`{kind:"page",target:"page",x,y,w?,sy?}`: fractions of the frame, its width in px and the page's
 scroll fraction), is an optional anchor, not a command to the preview. Older design-layer anchors stay

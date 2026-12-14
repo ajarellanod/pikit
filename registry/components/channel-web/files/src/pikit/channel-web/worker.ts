@@ -26,6 +26,7 @@ import type { Accounts } from "./accounts/types.ts";
 import { provideAdminRoutes } from "./admin-routes.ts";
 import type { ChatConfig } from "./api.ts";
 import { avatarHosts, createAssets } from "./assets.ts";
+import { provideArtifactAdminRoutes } from "./artifact-admin-routes.ts";
 import { provideArtifactRoutes } from "./artifact-routes.ts";
 import { ACCOUNTS_KEY, CALL } from "./calls.ts";
 import { CHAT_FILES } from "./chat-files.ts";
@@ -85,6 +86,7 @@ export function createChannelWebWorker(wiring: AccountsWiring = BETTER_AUTH) {
         ((await mailbox.get().call(ACCOUNTS_KEY, CALL.routed, { userId }, ctx)) as { agent?: string }).agent;
 
       provideArtifactRoutes(pikit, { accounts: accountsNow, artifacts: () => artifacts.get() });
+      provideArtifactAdminRoutes(pikit, { auth, accounts: accountsNow, artifacts: () => artifacts.get(), projects: () => projects.get() });
       const projectAccess = provideProjectRoutes(pikit, {
         services: { projects: () => projects.get(), files: () => spaceFiles.get(), memory: () => memory.get(), principals: () => principals.get(), convert: () => convert.get() },
         accounts: accountsNow,

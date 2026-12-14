@@ -76,6 +76,7 @@ import Type from "typebox";
 import { linkOrigin } from "./accounts/links.ts";
 import type { Accounts } from "./accounts/types.ts";
 import { avatarHosts, createAssets } from "./assets.ts";
+import { provideArtifactAdminRoutes } from "./artifact-admin-routes.ts";
 import { provideArtifactRoutes } from "./artifact-routes.ts";
 import { createLocalBackend, stateOf } from "./backend.ts";
 import { answerAccountsCalls, answerConversationCalls } from "./calls.ts";
@@ -267,6 +268,7 @@ export function createChannelWeb(options: ChannelWebOptions = {}) {
         chatConfigOf({ config, target: limits, settings: liveSettings, agents: agentsOf, commands: () => listAgentCommands(typed()), email: email.get() !== undefined, files: workspace.get() !== undefined || execution.get() !== undefined }, ctx);
 
       provideArtifactRoutes(pikit, { accounts: accountsNow, artifacts: () => artifacts.get() });
+      provideArtifactAdminRoutes(pikit, { auth, accounts: accountsNow, artifacts: () => artifacts.get(), projects: () => projects.get() });
       const projectAccess = provideProjectRoutes(pikit, {
         services: { projects: () => projects.get(), files: () => spaceFiles.get(), memory: () => memory.get(), principals: () => principals.get(), convert: () => convert.get() },
         accounts: accountsNow,

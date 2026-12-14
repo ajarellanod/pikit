@@ -1,5 +1,6 @@
-/** The session supplies the only identity. `artifacts.run` checks current project membership and
- * ownership; only the owner may translate addresses to web accounts or see the audience and link. */
+/** The session supplies the only identity (`web:<id>`; the operator routes, artifact-admin-routes.ts,
+ * `dashboard:<operator>`). `artifacts.run` checks current project membership and ownership; only a
+ * manager (the owner, an operator) may translate addresses to web accounts or see the audience and link. */
 import type { AppContext, Pikit } from "@pikit/core";
 import type { ArtifactAction, ArtifactInfo, ArtifactResult, Artifacts } from "@pikit/contracts";
 import Type from "typebox";
@@ -10,6 +11,11 @@ import { provideGuestRoutes } from "./artifact-guests.ts";
 import { API, bodyOf, checked, json, pageOf, Refused, userRoutes } from "./routes.ts";
 
 const ROOT = `${API}/artifacts`;
+
+/** Who calls an artifact route: the service, the principal it acts as, and the display name its comments carry. */
+export type ArtifactCaller = { service: Artifacts; who: string; author: string };
+/** Registers an authenticated artifact route (a chat user's, an operator's): refusals are its answer. */
+export type ArtifactRoute = (key: string, handler: (request: Request, ctx: AppContext, caller: ArtifactCaller) => Promise<Response>) => void;
 const BODY = 32 * 1024;
 const DAY = 86_400_000;
 const Role = Type.Union([Type.Literal("viewer"), Type.Literal("commenter"), Type.Literal("editor")]);
@@ -55,7 +61,7 @@ function revisionOf({ version, createdAt, title, kind, entry, author, restoredFr
 /** At most this many accounts are looked up for the mention picker. */
 const MAX_PEOPLE = 50;
 
-const KINDS = ["html", "gallery", "document"] as const;
+export const KINDS = ["html", "gallery", "document"] as const;
 const SORTS = ["updated", "created", "title"] as const;
 
 /** Library filters: `q` (title substring), `kind`, `owner=me|shared`, `sort=updated|created|title`. */
@@ -75,13 +81,14 @@ function listQueryOf(request: Request) {
   };
 }
 
-function idOf(request: Request): string {
+/** The `:id` of `/chat/api/artifacts/:id` and `/admin/api/artifacts/:id` (segment 4 of both). */
+export function idOf(request: Request): string {
   const id = new URL(request.url).pathname.split("/")[4] ?? "";
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Refused(404, "not_found", "no such artifact");
   return id;
 }
 
-async function run(service: Artifacts, action: ArtifactAction, ctx: AppContext) {
+export async function run(service: Artifacts, action: ArtifactAction, ctx: AppContext) {
   const result = await service.run(action, ctx);
   if (result.ok) return result;
   switch (result.error) {
@@ -92,7 +99,7 @@ async function run(service: Artifacts, action: ArtifactAction, ctx: AppContext) 
   }
 }
 
-async function get(service: Artifacts, who: string, id: string, ctx: AppContext): Promise<ArtifactInfo> {
+export async function get(service: Artifacts, who: string, id: string, ctx: AppContext): Promise<ArtifactInfo> {
   const result = await run(service, { op: "get", who, id }, ctx);
   if (!("artifact" in result)) throw new Error("artifacts: expected an artifact");
   return result.artifact;
@@ -117,16 +124,20 @@ async function emailsOf(info: ArtifactInfo, accounts: Accounts, ctx: AppContext)
   return { emails: emails.filter((email) => email !== undefined), ...(Object.keys(readerRoles).length && { readerRoles }) };
 }
 
-function shown(info: ArtifactInfo, readers?: Awaited<ReturnType<typeof emailsOf>>) {
+/** The owner, or an operator (`dashboard:<id>`): sees the audience and the public link, and may change them. */
+const manages = (info: ArtifactInfo): boolean => info.owned || info.operator === true;
+
+/** What a page sees of `info`. `owner` is actual ownership; an operator's view says `operator: true`. */
+export function shown(info: ArtifactInfo, readers?: Awaited<ReturnType<typeof emailsOf>>) {
   const { id, title, kind, version, updatedAt, owned, access, publication, items, excerpt, count, thumbnail } = info;
   // Gallery items come only with a detail read; they are inert data, paths within the revision.
   const item = {
     id, title, kind, version, updatedAt, owner: owned, ...(items && { items }),
     ...(excerpt !== undefined && { excerpt }), ...(count !== undefined && { count }), ...(thumbnail && { thumbnail }),
   };
-  if (!owned) return { ...item, role: info.role };
+  if (!manages(info)) return { ...item, role: info.role };
   return {
-    ...item,
+    ...item, ...(info.operator && { operator: true }),
     ...(readers === undefined ? { shared: access?.project !== undefined || (access?.readers?.length ?? 0) > 0 } : { ...readers, projectRole: access?.projectRole }),
     project: access?.project,
     ...(publication !== undefined && {
@@ -135,46 +146,46 @@ function shown(info: ArtifactInfo, readers?: Awaited<ReturnType<typeof emailsOf>
   };
 }
 
-export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accounts; artifacts(): Artifacts | undefined }): void {
-  const user = userRoutes(pikit, options.accounts);
-  provideGuestRoutes(pikit, user, options.artifacts, idOf);
-  const forUser = (userId: string) => {
-    const service = options.artifacts();
-    if (service === undefined) throw new Refused(404, "not_found", "artifacts are not available here");
-    return { service, who: `web:${userId}` };
-  };
+/** Which artifacts may be listed is the caller's own business (a library, an inventory): `provideArtifactApi` serves one artifact. */
+export interface ArtifactApiOptions {
+  accounts(): Accounts;
+  /** More fields of a detail read (an operator's: who owns it, the project's name). */
+  detail?(info: ArtifactInfo, ctx: AppContext, caller: ArtifactCaller): Promise<Record<string, unknown>>;
+}
 
-  user(`POST ${ROOT}`, async (request, ctx, me) => {
-    const { service, who } = forUser(me.id);
+/**
+ * The routes on one artifact under `root` (`/chat/api/artifacts`, `/admin/api/artifacts`), the same
+ * JSON for a chat user and an operator: create, detail, source, comments, people, downloads, history,
+ * restore, access and publication. Never a list or a removal: each caller adds its own.
+ */
+export function provideArtifactApi(route: ArtifactRoute, root: string, options: ArtifactApiOptions): void {
+  route(`POST ${root}`, async (request, ctx, { service, who }) => {
     const { title, kind, source } = checked(Create, await bodyOf(request, EDIT_BODY));
     const result = await run(service, { op: "create", who, title, kind, source }, ctx);
     if (!("artifact" in result)) throw new Error("artifacts: expected a new artifact");
     return json(201, { artifact: shown(result.artifact) });
   });
 
-  user(`GET ${ROOT}/:id/source`, async (request, ctx, me) => {
-    const { service, who } = forUser(me.id);
+  route(`GET ${root}/:id/source`, async (request, ctx, { service, who }) => {
     const result = await run(service, { op: "source", who, id: idOf(request) }, ctx);
     if (!("artifact" in result) || result.source === undefined) throw new Error("artifacts: expected a source");
     return json(200, { artifact: shown(result.artifact), source: result.source });
   });
 
-  user(`POST ${ROOT}/:id/source`, async (request, ctx, me) => {
-    const { service, who } = forUser(me.id);
+  route(`POST ${root}/:id/source`, async (request, ctx, { service, who }) => {
     const { title, kind, source, expected } = checked(Update, await bodyOf(request, EDIT_BODY));
     const result = await run(service, { op: "update", who, id: idOf(request), expected, title, kind, source }, ctx);
     if (!("artifact" in result)) throw new Error("artifacts: expected a revision");
     // A coalesced autosave keeps the version number: the head's content changed in place.
     return json(200, { artifact: shown(result.artifact), coalesced: result.coalesced === true });
   });
-  provideArtifactComments(user, {
-    forUser, idOf, run, shown: (info) => shown(info),
+  provideArtifactComments(route, root, {
+    idOf, run, shown: (info) => shown(info),
     account: (userId, ctx) => account(options.accounts(), "id", userId, ctx),
   });
 
-  // Who may be mentioned: any signed-in reader asks; emails only for the owner.
-  user(`GET ${ROOT}/:id/people`, async (request, ctx, me) => {
-    const { service, who } = forUser(me.id);
+  // Who may be mentioned: any signed-in reader asks; emails only for a manager.
+  route(`GET ${root}/:id/people`, async (request, ctx, { service, who }) => {
     const id = idOf(request);
     const info = await get(service, who, id, ctx);
     const result = await run(service, { op: "people", who, id }, ctx);
@@ -182,33 +193,20 @@ export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accou
     const found = await Promise.all(result.people.filter((principal) => principal !== who && principal.startsWith("web:")).slice(0, MAX_PEOPLE)
       .map(async (principal) => ({ principal, user: await account(options.accounts(), "id", principal.slice(4), ctx) })));
     const people = found.flatMap(({ principal, user }) => user ? [{
-      id: principal, name: displayName(user) ?? "Collaborator", ...(info.owned && { email: user.email.toLowerCase() }),
+      id: principal, name: displayName(user) ?? "Collaborator", ...(manages(info) && { email: user.email.toLowerCase() }),
     }] : []);
     return json(200, { people });
   });
-  provideArtifactDownloads(user, { forUser, idOf });
+  provideArtifactDownloads(route, root, { idOf });
 
-  user(`GET ${ROOT}`, async (request, ctx, me) => {
-    const { service, who } = forUser(me.id);
-    const { limit } = pageOf(request);
-    const raw = new URL(request.url).searchParams.get("offset") ?? "0";
-    const offset = Number(raw);
-    if (!/^[0-9]+$/.test(raw) || !Number.isSafeInteger(offset + limit)) throw new Refused(400, "invalid_request", "offset is a non-negative integer");
-    const result = await run(service, { op: "list", who, limit, offset, ...listQueryOf(request) }, ctx);
-    if (!("artifacts" in result)) throw new Error("artifacts: expected a list");
-    // The service can filter stale project grants out of a full page.
-    return json(200, { items: result.artifacts.map((item) => shown(item)), domains: service.domains, nextOffset: result.nextOffset });
-  });
-
-  user(`GET ${ROOT}/:id`, async (request, ctx, me) => {
-    const { service, who } = forUser(me.id);
+  route(`GET ${root}/:id`, async (request, ctx, caller) => {
+    const { service, who } = caller;
     const info = await get(service, who, idOf(request), ctx);
-    const artifact = shown(info, info.owned ? await emailsOf(info, options.accounts(), ctx) : undefined);
+    const artifact = { ...shown(info, manages(info) ? await emailsOf(info, options.accounts(), ctx) : undefined), ...(await options.detail?.(info, ctx, caller)) };
     return json(200, { artifact, preview: await service.preview(who, info, ctx), domains: service.domains });
   });
 
-  user(`GET ${ROOT}/:id/history`, async (request, ctx, me) => {
-    const { service, who } = forUser(me.id);
+  route(`GET ${root}/:id/history`, async (request, ctx, { service, who }) => {
     const { limit } = pageOf(request);
     const before = new URL(request.url).searchParams.get("before");
     const result = await run(service, { op: "history", who, id: idOf(request), limit, ...(before !== null && { before: versionOf(before) }) }, ctx);
@@ -216,8 +214,7 @@ export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accou
     return json(200, { items: result.history.map(revisionOf), nextBefore: result.nextBefore });
   });
 
-  user(`GET ${ROOT}/:id/history/:version`, async (request, ctx, me) => {
-    const { service, who } = forUser(me.id);
+  route(`GET ${root}/:id/history/:version`, async (request, ctx, { service, who }) => {
     const version = versionOf(new URL(request.url).pathname.split("/")[6] ?? "");
     const result = await run(service, { op: "revision", who, id: idOf(request), version }, ctx);
     if (!("revision" in result)) throw new Error("artifacts: expected revision");
@@ -225,16 +222,14 @@ export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accou
     return json(200, { revision: revisionOf(result.revision), preview: result.preview, ...(result.source !== undefined && { source: result.source }) });
   });
 
-  user(`POST ${ROOT}/:id/restore`, async (request, ctx, me) => {
-    const { service, who } = forUser(me.id);
+  route(`POST ${root}/:id/restore`, async (request, ctx, { service, who }) => {
     const { version, expected } = checked(RestoreBody, await bodyOf(request, BODY));
     const result = await run(service, { op: "restore", who, id: idOf(request), version, expected }, ctx);
     if (!("restored" in result)) throw new Error("artifacts: expected restore");
     return json(200, { ok: true, version: result.restored });
   });
 
-  user(`POST ${ROOT}/:id/access`, async (request, ctx, me) => {
-    const { service, who } = forUser(me.id);
+  route(`POST ${root}/:id/access`, async (request, ctx, { service, who }) => {
     const id = idOf(request);
     const { emails, project, readerRoles, projectRole } = checked(AccessBody, await bodyOf(request, BODY * 2));
     if (project === undefined && emails === undefined) throw new Refused(400, "invalid_request", "give a project or email addresses");
@@ -244,7 +239,7 @@ export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accou
       throw new Refused(400, "invalid_request", "assign roles only to the selected project or email addresses");
     }
     // Do not let a non-owner probe which addresses have accounts.
-    if (!(await get(service, who, id, ctx)).owned) throw new Refused(403, "forbidden", "only the owner may change this artifact");
+    if (!manages(await get(service, who, id, ctx))) throw new Refused(403, "forbidden", "only the owner may change this artifact");
     const readers: string[] = [];
     const roles: Record<string, NonNullable<ArtifactInfo["role"]>> = {};
     for (const email of addresses) {
@@ -263,8 +258,7 @@ export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accou
     return json(200, { ok: true });
   });
 
-  user(`POST ${ROOT}/:id/publish`, async (request, ctx, me) => {
-    const { service, who } = forUser(me.id);
+  route(`POST ${root}/:id/publish`, async (request, ctx, { service, who }) => {
     const { domain, version, expiresDays } = checked(PublishBody, await bodyOf(request, BODY));
     if (!service.domains.includes(domain)) throw new Refused(400, "invalid_request", "choose a configured publication domain");
     const expiresAt = expiresDays === undefined ? undefined : ctx.clock.now() + expiresDays * DAY;
@@ -273,11 +267,47 @@ export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accou
     return json(200, { ok: true });
   });
 
-  for (const [suffix, op] of [["/publish", "unpublish"], ["", "remove"]] as const) {
-    user(`DELETE ${ROOT}/:id${suffix}`, async (request, ctx, me) => {
-      const { service, who } = forUser(me.id);
-      await run(service, { op, who, id: idOf(request) }, ctx);
-      return json(200, { ok: true });
-    });
-  }
+  route(`DELETE ${root}/:id/publish`, async (request, ctx, { service, who }) => {
+    await run(service, { op: "unpublish", who, id: idOf(request) }, ctx);
+    return json(200, { ok: true });
+  });
+}
+
+/** `?limit&offset`, checked: a page of a library or an inventory. */
+export function offsetPageOf(request: Request): { limit: number; offset: number } {
+  const { limit } = pageOf(request);
+  const raw = new URL(request.url).searchParams.get("offset") ?? "0";
+  const offset = Number(raw);
+  if (!/^[0-9]+$/.test(raw) || !Number.isSafeInteger(offset + limit)) throw new Refused(400, "invalid_request", "offset is a non-negative integer");
+  return { limit, offset };
+}
+
+/** The service, or `404` when no `artifacts` provider is installed. */
+export function serviceOf(artifacts: () => Artifacts | undefined): Artifacts {
+  const service = artifacts();
+  if (service === undefined) throw new Refused(404, "not_found", "artifacts are not available here");
+  return service;
+}
+
+export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accounts; artifacts(): Artifacts | undefined }): void {
+  const user = userRoutes(pikit, options.accounts);
+  provideGuestRoutes(pikit, user, options.artifacts, idOf);
+  // Do not use email addresses as fallback display names.
+  const route: ArtifactRoute = (key, handler) => user(key, (request, ctx, me) =>
+    handler(request, ctx, { service: serviceOf(options.artifacts), who: `web:${me.id}`, author: displayName(me) ?? "Collaborator" }));
+  provideArtifactApi(route, ROOT, { accounts: options.accounts });
+
+  route(`GET ${ROOT}`, async (request, ctx, { service, who }) => {
+    const { limit, offset } = offsetPageOf(request);
+    const result = await run(service, { op: "list", who, limit, offset, ...listQueryOf(request) }, ctx);
+    if (!("artifacts" in result)) throw new Error("artifacts: expected a list");
+    // The service can filter stale project grants out of a full page.
+    return json(200, { items: result.artifacts.map((item) => shown(item)), domains: service.domains, nextOffset: result.nextOffset });
+  });
+
+  // Only the owner removes; an operator never does (the provider refuses), so only the chat has this route.
+  route(`DELETE ${ROOT}/:id`, async (request, ctx, { service, who }) => {
+    await run(service, { op: "remove", who, id: idOf(request) }, ctx);
+    return json(200, { ok: true });
+  });
 }

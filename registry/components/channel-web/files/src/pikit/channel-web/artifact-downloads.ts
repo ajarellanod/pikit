@@ -1,10 +1,10 @@
-/** Downloads and thumbnails on the chat origin: session auth only, never a bearer URL. Bodies are
+/** Downloads and thumbnails on the app origin: a chat session or an operator only, never a bearer URL. Bodies are
  * attachments or images with `nosniff`, so uploaded HTML never renders on this origin. */
 import type { AppContext } from "@pikit/core";
-import type { ArtifactFileResult, Artifacts } from "@pikit/contracts";
-import { Refused, type UserRoute } from "./routes.ts";
+import type { ArtifactFileResult } from "@pikit/contracts";
+import type { ArtifactRoute } from "./artifact-routes.ts";
+import { Refused } from "./routes.ts";
 
-const ROOT = "/chat/api/artifacts";
 const FORMATS = ["zip", "md", "html"] as const;
 
 /** RFC 5987/6266: an ASCII fallback and the UTF-8 name. */
@@ -22,12 +22,8 @@ function served(result: ArtifactFileResult): Extract<ArtifactFileResult, { ok: t
   }
 }
 
-export function provideArtifactDownloads(user: UserRoute, options: {
-  forUser(userId: string): { service: Artifacts; who: string };
-  idOf(request: Request): string;
-}): void {
-  user(`GET ${ROOT}/:id/download`, async (request, ctx: AppContext, me) => {
-    const { service, who } = options.forUser(me.id);
+export function provideArtifactDownloads(route: ArtifactRoute, ROOT: string, options: { idOf(request: Request): string }): void {
+  route(`GET ${ROOT}/:id/download`, async (request, ctx: AppContext, { service, who }) => {
     const id = options.idOf(request);
     const params = new URL(request.url).searchParams;
     const format = params.get("format") ?? "zip";
@@ -44,8 +40,7 @@ export function provideArtifactDownloads(user: UserRoute, options: {
     } });
   });
 
-  user(`GET ${ROOT}/:id/thumbnail`, async (request, ctx: AppContext, me) => {
-    const { service, who } = options.forUser(me.id);
+  route(`GET ${ROOT}/:id/thumbnail`, async (request, ctx: AppContext, { service, who }) => {
     const id = options.idOf(request);
     if (!service.thumbnail) throw new Refused(404, "not_found", "thumbnails are not available here");
     const file = served(await service.thumbnail(who, id, ctx));
