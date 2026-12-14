@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { ArtifactInventoryFilter } from "@pikit/contracts";
+import type { AppContext } from "@pikit/core";
+import type { ArtifactAction, ArtifactInventoryFilter, BlobStore, ProjectStore } from "@pikit/contracts";
 import { openSqliteDatabase } from "@pikit/pi-adapter/testing";
+import { toDocumentV2 } from "./document.ts";
 import { inventory, validFilter } from "./inventory.ts";
+import { createService } from "./service.ts";
+import { createTickets } from "./tickets.ts";
+import type { Manifest } from "./types.ts";
 import { createArtifactStore } from "./store.ts";
 
 let db: ReturnType<typeof openSqliteDatabase>;
@@ -51,7 +56,7 @@ test("head filters, all retained keys, internal grants and active pins are indep
     await tx.run("INSERT INTO artifacts_sql_creators VALUES ('a', 'designer'), ('b', 'designer2')");
     await tx.run("INSERT INTO artifacts_sql_readers (id, principal) VALUES ('b', 'one'), ('b', 'two')");
     await tx.run(`INSERT INTO artifacts_sql_versions VALUES ('a', 1, ?, 'html', 'index'), ('a', 2, 'Old', 'gallery', 'image'),
-      ('a', 3, ?, 'html', 'index'), ('b', 1, 'Report', 'design', 'index'), ('c', 1, 'Draft', 'document', 'index')`, [title, title]);
+      ('a', 3, ?, 'html', 'index'), ('b', 1, 'Report', 'document', 'index'), ('c', 1, 'Draft', 'document', 'index')`, [title, title]);
     // Revision 3 restores 1. Equal byte sizes on distinct keys must still count twice.
     await tx.run(`INSERT INTO artifacts_sql_files VALUES ('a', 1, 0, 'index', 'first', 8, 'text/html'),
       ('a', 2, 0, 'image', 'second', 8, 'image/png'), ('a', 3, 0, 'index', 'first', 8, 'text/html'),
@@ -90,4 +95,91 @@ test("invalid or unknown filters fail closed", async () => {
   }
   await expect(list({ limit: 0 })).rejects.toThrow("invalid inventory filter");
   expect(await list({ from: 0, to: 0, offset: 0, limit: 1 })).toEqual(empty);
+});
+
+const ops = "dashboard:ops";
+const forbidden = { ok: false, error: "forbidden" } as const;
+function service(projects?: ProjectStore) {
+  const bytes = new Map<string, Uint8Array>();
+  const blob = {
+    async put(key: string, value: Uint8Array) { bytes.set(key, value); },
+    async get(key: string) { const value = bytes.get(key); return value && { bytes: value }; },
+    async delete(key: string) { bytes.delete(key); },
+  } as BlobStore;
+  let tickets: Awaited<ReturnType<typeof createTickets>>;
+  const { service } = createService({
+    domains: ["preview.example.org"], ask: store.run, blob: () => blob, tickets: () => tickets,
+    projects: () => projects, principals: () => undefined,
+  });
+  const ctx = { clock: { now: () => Date.now() }, logger: { warn() {} } } as unknown as AppContext;
+  return {
+    bytes,
+    async ready() { tickets = await createTickets("x".repeat(32), "preview.example.org"); },
+    run: (action: ArtifactAction) => service.run(action, ctx),
+  };
+}
+
+test("operators manage any artifact but never list or remove it; revisions credit them and ownership stays", async () => {
+  const projects = { locate: async () => "space", get: async (_: string, who: { kind: string }) => who.kind === "operator" ? { id: "team" } : undefined } as unknown as ProjectStore;
+  const { run, ready } = service(projects);
+  await ready();
+  const doc = toDocumentV2({ kind: "document", blocks: [{ id: "a", type: "paragraph", text: "Hello" }] });
+  const created = await run({ op: "create", who: "web:ana", kind: "document", title: "Plan", source: doc });
+  if (!("artifact" in created)) throw new Error("create failed");
+  const { id } = created.artifact;
+  const comment = await run({ op: "comment", who: "web:ana", id, version: 1, author: "Ana", text: "Mine" });
+  if (!("comment" in comment)) throw new Error("comment failed");
+
+  expect(await run({ op: "get", who: ops, id })).toMatchObject({ artifact: { id, owned: false, operator: true, access: {} } });
+  expect(await run({ op: "source", who: ops, id })).toMatchObject({ source: doc });
+  expect(await run({ op: "update", who: ops, id, expected: 1, kind: "document", title: "Plan 2", source: doc })).toMatchObject({ artifact: { version: 2, owned: false } });
+  expect(await run({ op: "restore", who: ops, id, version: 1, expected: 2 })).toEqual({ ok: true, restored: 3 });
+  const history = await run({ op: "history", who: ops, id });
+  expect(history).toMatchObject({ history: [{ version: 3, author: ops }, { version: 2, author: ops }, { version: 1, author: "web:ana" }] });
+  expect(await run({ op: "revision", who: ops, id, version: 2 })).toMatchObject({ revision: { version: 2, author: ops }, preview: expect.stringContaining("https://preview.example.org/a/v/") });
+  expect((await run({ op: "access", who: ops, id, access: { project: "team", projectRole: "commenter" } })).ok).toBe(true);
+  expect((await run({ op: "publish", who: ops, id, host: "preview.example.org", version: 2 })).ok).toBe(true);
+  expect((await run({ op: "unpublish", who: ops, id })).ok).toBe(true);
+  expect(await run({ op: "resolveComment", who: ops, id, commentId: comment.comment.id, resolved: true })).toEqual({ ok: true, resolved: true });
+  expect(await run({ op: "deleteComment", who: ops, id, commentId: comment.comment.id })).toEqual({ ok: true, removed: true });
+  expect(await run({ op: "remove", who: ops, id })).toEqual(forbidden);
+  expect(await run({ op: "list", who: ops })).toEqual(forbidden);
+  // Still the user's: ownership never moves to the operator who edited, restored or shared it.
+  expect(await run({ op: "get", who: "web:ana", id })).toMatchObject({ artifact: { owned: true, version: 3, access: { project: "team", projectRole: "commenter" } } });
+  expect(await db.database.query("SELECT owner FROM artifacts_sql_items")).toEqual([{ owner: "web:ana" }]);
+  // Only well-formed principals; a user never reaches the inventory, and nobody can smuggle grants.
+  for (const who of ["dashboard:", "dashboard", "web:", "tg:1", "Dashboard:ops"]) expect(await run({ op: "get", who, id })).toEqual({ ok: false, error: "invalid" });
+  expect(await run({ op: "inventory", who: "web:ana", filter: {} })).toEqual(forbidden);
+  expect(await run({ op: "get", who: ops, id, also: ["web:ana"] } as never)).toEqual({ ok: false, error: "invalid" });
+  expect(await run({ op: "remove", who: "web:ana", id })).toEqual({ ok: true, removed: true });
+});
+
+test("the operator inventory applies every filter through the service", async () => {
+  const { run } = service();
+  const html: Manifest = { title: "Banner set", kind: "html", entry: "index.html", files: [{ path: "index.html", key: "k1", size: 10, type: "text/html" }] };
+  const a = await store.run({ op: "create", who: "web:ana", assistant: "designer", manifest: html });
+  const b = await store.run({ op: "create", who: "web:ben", manifest: { ...html, title: "Notes", kind: "gallery", files: [{ ...html.files[0]!, key: "k2" }] } });
+  if (!("artifact" in a) || !("artifact" in b)) throw new Error("create failed");
+  await store.run({ op: "access", who: "web:ben", id: b.artifact.id, access: { readers: ["web:ana"] } });
+  await store.run({ op: "publish", who: "web:ana", id: a.artifact.id, host: "preview.example.org", version: 1 });
+  const ids = async (filter: ArtifactInventoryFilter) => {
+    const result = await run({ op: "inventory", who: ops, filter });
+    if (!("inventory" in result)) throw new Error(JSON.stringify(result));
+    return result.inventory.items.map((item) => item.id);
+  };
+  const [ida, idb] = [a.artifact.id, b.artifact.id];
+  expect((await ids({})).sort()).toEqual([ida, idb].sort());
+  expect(await ids({ q: "BANNER" })).toEqual([ida]);
+  expect(await ids({ owner: "web:ben" })).toEqual([idb]);
+  expect(await ids({ assistant: "designer" })).toEqual([ida]);
+  expect(await ids({ kind: "gallery" })).toEqual([idb]);
+  expect(await ids({ visibility: "public" })).toEqual([ida]);
+  expect(await ids({ visibility: "shared" })).toEqual([idb]);
+  expect(await ids({ visibility: "private" })).toEqual([]);
+  expect(await ids({ project: "none" })).toEqual([]);
+  expect(await ids({ from: 0, to: Date.now() + 1000, limit: 1, offset: 1 })).toHaveLength(1);
+  expect(await ids({ from: Date.now() + 1000 })).toEqual([]);
+  expect(await run({ op: "inventory", who: ops, filter: { kind: "design" } as never })).toEqual({ ok: false, error: "invalid" });
+  const full = await run({ op: "inventory", who: ops, filter: {} });
+  expect(JSON.stringify(full)).not.toMatch(/token|"k1"|"k2"/);
 });

@@ -105,7 +105,8 @@ export function createService(deps: {
     const file = result.manifest.files.find((f) => f.path === GALLERY_MANIFEST);
     if (!file || file.size > MAX_GALLERY_BYTES) return;
     const value = await deps.blob().get(file.key).catch(() => undefined);
-    return value && galleryItems(value.bytes, new Set(result.manifest.files.map((f) => f.path)));
+    if (!value || value.bytes.length !== file.size) return;
+    return galleryItems(value.bytes, new Set(result.manifest.files.map((f) => f.path)));
   }
   async function preview(who: string, artifact: Pick<ArtifactInfo, "id" | "version" | "entry">, ctx: AppContext) {
     const ticket = await deps.tickets().seal({ who, id: artifact.id, version: artifact.version }, ctx.clock.now());

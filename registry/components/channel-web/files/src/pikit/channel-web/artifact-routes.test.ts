@@ -16,6 +16,7 @@ const info: ArtifactInfo = {
   publication: { host: "share.example.com", token: "token", version: 1, expiresAt: NOW + 1000 },
 };
 const preview = "https://preview.example.com/a/v/ticket/private/index.html";
+const items = [{ id: "one", title: "One", src: "a.png", width: 300, height: 250 }];
 const opened: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const stop of opened.splice(0)) await stop();
@@ -41,7 +42,7 @@ async function fixture(installed = true) {
         return { ok: true, artifacts: [artifact] };
       }
       if (action.op === "inventory" || action.id !== item.id) return { ok: false, error: "not_found" };
-      if (action.op === "get") return { ok: true, artifact };
+      if (action.op === "get") return { ok: true, artifact: action.who === "web:cy" ? { ...artifact, kind: "gallery", items } : artifact };
       if (!owned || (action.op === "access" && action.access.project === "left")) return { ok: false, error: "forbidden" };
       if (action.op === "publish" && action.version > item.version) return { ok: false, error: "conflict" };
       return action.op === "remove" ? { ok: true, removed: true } : { ok: true, artifact };
@@ -98,6 +99,10 @@ test("list and detail return only UI fields, with a viewer-bound preview and own
   expect(await reader.json()).toEqual({ artifact: { ...item, owner: false }, preview, domains });
   expect(lookup).not.toHaveBeenCalled();
   expect((await send("/missing")).status).toBe(404);
+  // Gallery items pass through to any reader's detail, and the page cannot ask for another principal.
+  expect(await (await send("/draft?who=dashboard:ops", "GET", undefined, "cy")).json()).toEqual({ artifact: { ...item, kind: "gallery", owner: false, items }, preview, domains });
+  expect(calls.filter((call) => call.op === "get").map((call) => call.who)).toEqual(["web:ana", "web:ben", "web:ana", "web:cy"]);
+  previews.splice(2);
   expect(previews).toEqual([{ who: "web:ana", info }, { who: "web:ben", info: { ...info, owned: false } }]);
 });
 
