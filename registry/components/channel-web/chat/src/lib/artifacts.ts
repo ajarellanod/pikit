@@ -25,6 +25,12 @@ export interface Artifact {
   publication?: { url: string; version: number; expiresAt?: number };
 }
 
+export type ArtifactRevision = Pick<Artifact, "version" | "title" | "kind"> & {
+  createdAt: number | null;
+  entry: string;
+  author?: string;
+};
+
 export interface ArtifactDetail {
   artifact: Artifact;
   preview: string;

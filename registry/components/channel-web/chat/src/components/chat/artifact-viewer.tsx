@@ -3,6 +3,7 @@ import { Maximize, NavArrowLeft, RefreshDouble, Xmark } from "iconoir-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/bui/Button";
 import { LoaderGrid } from "@/components/bui/LoadingState";
+import { ArtifactHistory } from "./artifact-history";
 import { ArtifactShare } from "./artifact-share";
 import { ErrorNote } from "@/components/pikit/error-note";
 import { type ArtifactDetail, ARTIFACTS_PATH, artifactPath, visibilityOf } from "@/lib/artifacts";
@@ -33,6 +34,7 @@ function Viewer({ id, close }: { id: string; close?: () => void }) {
         <Button variant="quiet" className="btn-icon" disabled={read.loading} onClick={read.reload} aria-label="Reload preview" title="Reload preview (preview links expire after one hour)">
           <RefreshDouble width={17} height={17} />
         </Button>
+        {item?.owner && <ArtifactHistory key={item.id} artifact={item} loading={read.loading} reload={read.reload} />}
         {item?.owner && <Button disabled={read.loading} onClick={() => setSharing(true)}>Share</Button>}
         {close && (
           <>
