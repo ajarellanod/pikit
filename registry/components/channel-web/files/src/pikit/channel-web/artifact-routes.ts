@@ -55,11 +55,19 @@ function versionOf(raw: string) {
   return checked(Version, Number(raw));
 }
 
-function revisionOf({ version, createdAt, title, kind, entry, author, restoredFrom }: Extract<ArtifactResult, { revision: unknown }>["revision"]) {
-  return { version, createdAt, title, kind, entry, author, ...(restoredFrom !== undefined && { restoredFrom }) };
+/** A revision's author as a page shows it: the principal, a display name (never an email address) and whether it is the caller's. */
+export type ArtifactAuthor = { id: string; name: string; mine: boolean };
+type Revision = Extract<ArtifactResult, { revision: unknown }>["revision"];
+
+function revisionOf({ version, createdAt, title, kind, entry, author, restoredFrom }: Revision, authorOf: (principal: string) => ArtifactAuthor) {
+  return { version, createdAt, title, kind, entry, ...(author !== undefined && { author: authorOf(author) }), ...(restoredFrom !== undefined && { restoredFrom }) };
 }
 /** At most this many accounts are looked up for the mention picker. */
 const MAX_PEOPLE = 50;
+/** The share dialog's search: at least this many characters, at most this many people, from one accounts page this long. */
+const SEARCH_MIN = 2;
+const SEARCH_MAX = 8;
+const SEARCH_PAGE = 50;
 
 export const KINDS = ["html", "gallery", "document"] as const;
 const SORTS = ["updated", "created", "title"] as const;
@@ -111,17 +119,42 @@ async function account(accounts: Accounts, field: "email" | "id", value: string,
   return page.items.find((user) => user.emailVerified && !user.banned && (field === "id" ? user.id : user.email.toLowerCase()) === value);
 }
 
-/** Only resolve readers for an owner's detail view. A list needs no accounts calls. */
+/**
+ * Display names for `principals` (a page of revisions), each looked up once: `web:<id>` from the
+ * accounts (a verified, unbanned one's name, never an email address; else "Collaborator"),
+ * `dashboard:<operator>` "Operator". `mine`: the caller's own.
+ */
+async function authorsOf(principals: readonly string[], who: string, accounts: Accounts, ctx: AppContext): Promise<(principal: string) => ArtifactAuthor> {
+  const nameOf = async (principal: string): Promise<string> => {
+    if (principal.startsWith("dashboard:")) return "Operator";
+    if (!principal.startsWith("web:")) return "Collaborator";
+    try {
+      const user = await account(accounts, "id", principal.slice(4), ctx);
+      return (user && displayName(user)) ?? "Collaborator";
+    } catch (error) {
+      ctx.logger.warn("channel-web: a revision author's account could not be read", { error: error instanceof Error ? error.message : String(error) });
+      return "Collaborator";
+    }
+  };
+  const names = new Map(await Promise.all([...new Set(principals)].map(async (principal) => [principal, await nameOf(principal)] as const)));
+  return (principal) => ({ id: principal, name: names.get(principal) ?? "Collaborator", mine: principal === who });
+}
+
+/** Only resolve readers for an owner's detail view. A list needs no accounts calls. `emails` and
+ * `readerRoles` (keyed by address) are what `POST /:id/access` takes; `people` adds names and roles. */
 async function emailsOf(info: ArtifactInfo, accounts: Accounts, ctx: AppContext) {
   const readerRoles: Record<string, NonNullable<ArtifactInfo["role"]>> = {};
-  const emails = await Promise.all((info.access?.readers ?? []).map(async (reader) => {
-    if (!reader.startsWith("web:")) return undefined;
-    const email = (await account(accounts, "id", reader.slice(4), ctx))?.email.toLowerCase();
+  const found = await Promise.all((info.access?.readers ?? []).map(async (reader) => {
+    if (!reader.startsWith("web:")) return [];
+    const user = await account(accounts, "id", reader.slice(4), ctx);
+    if (user === undefined) return [];
+    const email = user.email.toLowerCase();
     const role = info.access?.readerRoles?.[reader];
-    if (email && role) readerRoles[email] = role;
-    return email;
+    if (role) readerRoles[email] = role;
+    return [{ id: reader, email, name: displayName(user) ?? "Collaborator", role: role ?? "viewer" }];
   }));
-  return { emails: emails.filter((email) => email !== undefined), ...(Object.keys(readerRoles).length && { readerRoles }) };
+  const people = found.flat();
+  return { emails: people.map((person) => person.email), people, ...(Object.keys(readerRoles).length && { readerRoles }) };
 }
 
 /** The owner, or an operator (`dashboard:<id>`): sees the audience and the public link, and may change them. */
@@ -197,6 +230,24 @@ export function provideArtifactApi(route: ArtifactRoute, root: string, options: 
     }] : []);
     return json(200, { people });
   });
+
+  // Whom the owner (an operator) may add: verified, unbanned accounts whose name or email holds `q`.
+  // One bounded accounts page per call, and none before the caller is known to manage the artifact.
+  route(`GET ${root}/:id/people/search`, async (request, ctx, { service, who }) => {
+    const q = (new URL(request.url).searchParams.get("q") ?? "").trim().toLowerCase();
+    if (q.length < SEARCH_MIN || q.length > 200 || /[\p{Cc}\p{Cs}]/u.test(q)) {
+      throw new Refused(400, "invalid_request", `q is ${SEARCH_MIN} to 200 characters`);
+    }
+    const info = await get(service, who, idOf(request), ctx);
+    if (!manages(info)) throw new Refused(403, "forbidden", "only the owner may share this artifact");
+    const page = await options.accounts().list({ limit: SEARCH_PAGE, offset: 0, q }, ctx);
+    const people = page.items
+      .filter((user) => user.emailVerified && !user.banned && `web:${user.id}` !== who && `web:${user.id}` !== info.ownedBy &&
+        (user.name.toLowerCase().includes(q) || user.email.toLowerCase().includes(q)))
+      .slice(0, SEARCH_MAX)
+      .map((user) => ({ id: `web:${user.id}`, name: displayName(user) ?? "Collaborator", email: user.email.toLowerCase() }));
+    return json(200, { people });
+  });
   provideArtifactDownloads(route, root, { idOf });
 
   route(`GET ${root}/:id`, async (request, ctx, caller) => {
@@ -211,7 +262,8 @@ export function provideArtifactApi(route: ArtifactRoute, root: string, options: 
     const before = new URL(request.url).searchParams.get("before");
     const result = await run(service, { op: "history", who, id: idOf(request), limit, ...(before !== null && { before: versionOf(before) }) }, ctx);
     if (!("history" in result)) throw new Error("artifacts: expected history");
-    return json(200, { items: result.history.map(revisionOf), nextBefore: result.nextBefore });
+    const authorOf = await authorsOf(result.history.flatMap((each) => each.author ?? []), who, options.accounts(), ctx);
+    return json(200, { items: result.history.map((each) => revisionOf(each, authorOf)), nextBefore: result.nextBefore });
   });
 
   route(`GET ${root}/:id/history/:version`, async (request, ctx, { service, who }) => {
@@ -219,7 +271,8 @@ export function provideArtifactApi(route: ArtifactRoute, root: string, options: 
     const result = await run(service, { op: "revision", who, id: idOf(request), version }, ctx);
     if (!("revision" in result)) throw new Error("artifacts: expected revision");
     // Owner or operator only (the provider refuses others): the source, to show changes.
-    return json(200, { revision: revisionOf(result.revision), preview: result.preview, ...(result.source !== undefined && { source: result.source }) });
+    const authorOf = await authorsOf(result.revision.author === undefined ? [] : [result.revision.author], who, options.accounts(), ctx);
+    return json(200, { revision: revisionOf(result.revision, authorOf), preview: result.preview, ...(result.source !== undefined && { source: result.source }) });
   });
 
   route(`POST ${root}/:id/restore`, async (request, ctx, { service, who }) => {

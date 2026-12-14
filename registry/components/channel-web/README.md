@@ -457,9 +457,17 @@ Writes require `x-pikit-chat: 1`.
   resolve or reopen a thread.
 - **Owner only:** `POST /:id/access` replaces grants with `emails` (verified accounts, `readerRoles`
   keyed by lowercase address), `project` with `projectRole`, or both. Roles default to `viewer`; send
-  `{emails:[]}` to clear account and project access. `GET /:id/history` lists versions and
+  `{emails:[]}` to clear account and project access. The owner's `GET /:id` lists those readers as
+  `emails` and `readerRoles` (what `access` takes) and as `people: [{id, email, name, role}]` (`id` the
+  `web:` principal, `role` defaulting to `viewer`). `GET /:id/people/search?q=` finds whom to add:
+  `{people: [{id, name, email}]}`, at most 8 verified, unbanned accounts whose name or email holds `q`
+  (2 to 200 characters), never the caller or the owner; one accounts page per call, none for a
+  non-owner (`403`). `GET /:id/history` lists versions and
   `GET /:id/history/:version` previews one (also for editors and commenters, read-only, without
-  authors). `POST /:id/restore` with `{version, expected}` appends
+  authors). For the owner each revision's `author` is `{id, name, mine}`: the principal, a name from
+  the accounts (`Collaborator` for an unknown, banned or email-like one; `Operator` for
+  `dashboard:`), and whether it is the caller's; each author is looked up once per page.
+  `POST /:id/restore` with `{version, expected}` appends
   the older content as a new revision. `POST` or `DELETE /:id/publish` pins or revokes a public
   version. `DELETE /:id` removes the artifact.
 - **Guests:** the owner lists, invites or revokes with `GET`, `POST` or `DELETE /:id/guests`.
@@ -479,7 +487,8 @@ from the request. The routes on one artifact are the chat's, with the same bodie
 `GET /:id/history`, `GET /:id/history/:version` (with a document's `source`),
 `POST /:id/restore`, `POST /:id/access`, `POST`/`DELETE /:id/publish`, `GET`/`POST /:id/comments`,
 `POST /:id/comments/:comment/resolve`, `POST /:id/comments/:comment/apply`,
-`DELETE /:id/comments/:comment`, `GET /:id/people`, `GET /:id/download`, `GET /:id/thumbnail`. On any
+`DELETE /:id/comments/:comment`, `GET /:id/people`, `GET /:id/people/search`, `GET /:id/download`,
+`GET /:id/thumbnail`. On any
 artifact the operator sees and changes what its owner does (emails, roles, project, publication), but
 `owner` stays actual ownership (`false` on someone else's): the detail says `operator: true`,
 `ownerId` (the principal), `ownerName` and `ownerEmail` (from the accounts, banned users too) and the

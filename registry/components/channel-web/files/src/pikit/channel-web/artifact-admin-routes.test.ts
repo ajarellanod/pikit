@@ -156,7 +156,7 @@ test("the operator edits, restores, shares and publishes another user's artifact
   expect(await detail.json()).toEqual({
     artifact: {
       id: "draft", title: "Draft", kind: "document", version: 3, updatedAt: NOW, owner: false, operator: true,
-      emails: ["ben@example.com"], readerRoles: { "ben@example.com": "editor" }, projectRole: "commenter", project: "team",
+      emails: ["ben@example.com"], readerRoles: { "ben@example.com": "editor" }, people: [{ id: "web:ben", email: "ben@example.com", name: "Ben", role: "editor" }], projectRole: "commenter", project: "team",
       publication: { url: "https://share.example.com/a/p/token/", version: 2 },
       ownerId: "web:ana", ownerName: "Ana", ownerEmail: "ana@example.com", projectName: "Team",
     },
@@ -165,8 +165,8 @@ test("the operator edits, restores, shares and publishes another user's artifact
   expect(await (await send("/draft/source")).json()).toMatchObject({ artifact: { owner: false, operator: true }, source: doc });
   expect(await (await send("/draft/source", "POST", { kind: "document", title: "Draft", source: doc, expected: 3 })).json()).toMatchObject({ artifact: { version: 4, owner: false, operator: true }, coalesced: false });
   expect((await send("/draft/source", "POST", { kind: "document", title: "Draft", source: doc, expected: 3 })).status).toBe(409);
-  expect(await (await send("/draft/history")).json()).toEqual({ items: [{ version: 4, title: "Draft", entry: "index.html", kind: "document", createdAt: NOW, author: "dashboard:ops" }] });
-  expect(await (await send("/draft/history/1")).json()).toMatchObject({ revision: { version: 1, author: "web:ana" }, preview, source: doc });
+  expect(await (await send("/draft/history")).json()).toEqual({ items: [{ version: 4, title: "Draft", entry: "index.html", kind: "document", createdAt: NOW, author: { id: "dashboard:ops", name: "Operator", mine: true } }] });
+  expect(await (await send("/draft/history/1")).json()).toMatchObject({ revision: { version: 1, author: { id: "web:ana", name: "Ana", mine: false } }, preview, source: doc });
   expect(await (await send("/draft/restore", "POST", { version: 1, expected: 4 })).json()).toEqual({ ok: true, version: 5 });
   expect(await (await send("/draft/access", "POST", { emails: ["BEN@example.com"], readerRoles: { "ben@example.com": "editor" }, project: "team" })).json()).toEqual({ ok: true });
   expect((await send("/draft/access", "POST", { emails: ["nobody@example.com"] })).status).toBe(400);
@@ -181,6 +181,8 @@ test("the operator edits, restores, shares and publishes another user's artifact
   expect(await (await send("/draft/comments/c1", "DELETE")).json()).toEqual({ ok: true });
   // People: emails shown to a manager; the operator itself is never a candidate.
   expect(await (await send("/draft/people")).json()).toEqual({ people: [{ id: "web:ana", name: "Ana", email: "ana@example.com" }, { id: "web:ben", name: "Ben", email: "ben@example.com" }] });
+  // Whom to add: the owner too is never a candidate; the operator searches like an owner.
+  expect(await (await send("/draft/people/search?q=example")).json()).toEqual({ people: [{ id: "web:cy", name: "cy", email: "cy@example.com" }, { id: "web:ben", name: "Ben", email: "ben@example.com" }] });
   const zip = await send("/draft/download");
   expect([zip.status, zip.headers.get("content-disposition"), await zip.text()]).toEqual([200, "attachment; filename=\"draft.zip\"; filename*=UTF-8''Draft.zip", "PK"]);
   // No thumbnail support in this provider.

@@ -23,7 +23,10 @@ Operators work at `/admin/api/artifacts*` (channel-web, behind `admin.auth`), al
 `dashboard:<operator id>`: the chat's routes on one artifact with the same JSON (the view says
 `operator: true` and who owns it, never that the operator does), and an inventory with filters
 (owner, assistant, project, kind, dates, visibility) and totals in place of a library. There is no
-operator removal route. See [operator routes](../registry/components/channel-web/README.md#operator-routes).
+operator removal route. Revision authors reach owners and operators as names from the accounts
+(`{id, name, mine}`, never an email address; `Operator` for the dashboard). The share dialog gets
+the readers' names and roles (`people`) and searches verified accounts by name or email to add
+(owners and operators only, at most 8). See [operator routes](../registry/components/channel-web/README.md#operator-routes).
 
 Threads stay on their revision. A gallery item or document block ID, or a point on an HTML page
 (`{kind:"page",target:"page",x,y,w?,sy?}`: fractions of the frame, its width in px and the page's

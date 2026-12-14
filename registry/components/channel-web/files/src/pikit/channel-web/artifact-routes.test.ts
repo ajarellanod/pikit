@@ -64,7 +64,7 @@ async function fixture(installed = true) {
     method, headers: { ...FakeAccounts.session(user), [CHAT_CLIENT_HEADER]: "1", "content-type": "application/json" },
     ...(body !== undefined && { body: JSON.stringify(body) }),
   });
-  return { worker, send, calls, previews, lookup };
+  return { worker, send, calls, previews, lookup, accounts };
 }
 
 test("all artifact routes require a session, all changes the chat header; the capability is optional", async () => {
@@ -93,7 +93,7 @@ test("list and detail return only UI fields, with a viewer-bound preview and own
   expect(calls).toEqual([{ op: "list", who: "web:ana", limit: 50, offset: 0 }]);
   expect(lookup).not.toHaveBeenCalled();
   expect(previews).toEqual([]);
-  expect(await (await send("/draft")).json()).toEqual({ artifact: { ...artifact, emails: ["ben@example.com"] }, preview, domains });
+  expect(await (await send("/draft")).json()).toEqual({ artifact: { ...artifact, emails: ["ben@example.com"], people: [{ id: "web:ben", email: "ben@example.com", name: "ben", role: "viewer" }] }, preview, domains });
   lookup.mockClear();
   const reader = await send("/draft?who=web:ana", "GET", undefined, "ben");
   expect(await reader.json()).toEqual({ artifact: { ...item, owner: false }, preview, domains });
@@ -134,6 +134,35 @@ test("only owners may look up recipients; no partial grants, substring matches o
     expect((await change(body)).status).toBe(400);
   }
   expect(calls.some((call) => call.op === "access")).toBe(false);
+});
+
+test("the owner searches whom to add: verified, unbanned accounts by name or email, at most 8, never themselves", async () => {
+  const { send, calls, lookup, accounts } = await fixture();
+  for (let n = 0; n < 10; n++) accounts.add(`pal${n}`);
+  accounts.add("zz9", "zed@example.com").name = "Zed";
+  accounts.add("mailname").name = "Mail@example.com";
+  const search = async (q: string, user = "ana") => send(`/draft/people/search?q=${encodeURIComponent(q)}`, "GET", undefined, user);
+  // Newest first; the unverified and banned accounts never; the owner never.
+  expect(await (await search(" BE ")).json()).toEqual({ people: [{ id: "web:ben2", name: "ben2", email: "ben2@example.com" }, { id: "web:ben", name: "ben", email: "ben@example.com" }] });
+  expect(await (await search("ana")).json()).toEqual({ people: [] });
+  expect(await (await search("ban")).json()).toEqual({ people: [] });
+  expect(await (await search("unverified")).json()).toEqual({ people: [] });
+  // The accounts also match ids: only names and emails count.
+  expect(await (await search("zz")).json()).toEqual({ people: [] });
+  expect(await (await search("zed")).json()).toEqual({ people: [{ id: "web:zz9", name: "Zed", email: "zed@example.com" }] });
+  // Never an email address as a name.
+  expect(await (await search("mailname")).json()).toEqual({ people: [{ id: "web:mailname", name: "Collaborator", email: "mailname@example.com" }] });
+  expect(((await (await search("pal")).json()) as { people: unknown[] }).people).toHaveLength(8);
+  expect(lookup.mock.calls.every(([query]) => query.limit === 50 && query.offset === 0)).toBe(true);
+  // A reader cannot probe accounts; short or malformed queries ask nothing.
+  lookup.mockClear();
+  const before = calls.length;
+  expect((await search("ben", "ben")).status).toBe(403);
+  for (const q of ["", "b", " b ", "a".repeat(201), "a\u0007b"]) expect((await search(q)).status).toBe(400);
+  expect((await send("/draft/people/search", "GET")).status).toBe(400);
+  expect((await search("ben", "unknown")).status).toBe(401);
+  expect(lookup).not.toHaveBeenCalled();
+  expect(calls.slice(before)).toEqual([{ op: "get", who: "web:ben", id: "draft" }]);
 });
 
 test("publication pins the chosen revision on a configured host, optional expiry uses the app clock; deletion is separate", async () => {
