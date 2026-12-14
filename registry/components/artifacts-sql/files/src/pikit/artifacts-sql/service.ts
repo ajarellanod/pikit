@@ -4,6 +4,8 @@ import { saveStructured } from "./editor.ts";
 import type { Action, Result } from "./types.ts";
 import { encodePath, type Tickets } from "./tickets.ts";
 
+import { isCommentAction } from "./comments.ts";
+
 export type Ask = (action: Action, ctx: AppContext) => Promise<Result>;
 
 /** The project index is a list of candidates only. Recheck the owning actor before disclosing even a title. */
@@ -74,15 +76,16 @@ export function createService(deps: {
       if (!who.startsWith("web:") || who.length === 4 || "also" in action || "projects" in action) return { ok: false, error: "invalid" };
       if (action.op === "list") return list(action, ctx);
       if (action.op === "publish" && !domains.includes(action.host)) return { ok: false, error: "invalid" };
-      const projects = action.op === "get" || action.op === "source" || action.op === "update" ? await audience(who, action.id, ctx) : [];
+      const projects = action.op === "get" || action.op === "source" || action.op === "update" || isCommentAction(action) ? await audience(who, action.id, ctx) : [];
       if (action.op === "access" && action.access.project !== undefined) {
         if (!await member(who, action.access.project, ctx)) return { ok: false, error: "forbidden" };
         projects.push(action.access.project);
       }
       const result = action.op === "create" || action.op === "update"
-        ? await saveStructured(action, projects, ask, deps.blob(), ctx)
+        ? await saveStructured(action, projects, ask, deps.blob(), ctx, audience)
         : await ask({ ...action, projects }, ctx);
-      if (!result.ok || "removed" in result || "history" in result || "restored" in result) return result;
+      if (!result.ok || "removed" in result || "history" in result || "restored" in result ||
+          "comments" in result || "comment" in result || "resolved" in result) return result;
       if ("revision" in result && action.op === "revision") {
         const { revision } = result;
         return { ok: true, revision, preview: await preview(who, { id: action.id, ...revision }, ctx) };

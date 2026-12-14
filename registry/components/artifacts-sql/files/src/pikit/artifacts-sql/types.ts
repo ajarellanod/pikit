@@ -1,7 +1,8 @@
 /** Internal JSON RPC only. The caller authenticates identities and project membership,
  * chooses a configured host, and supplies private blob keys from completed uploads. */
-import type { ArtifactInfo, JsonValue } from "@pikit/contracts";
+import type { ArtifactAction, ArtifactInfo, ArtifactResult, JsonValue } from "@pikit/contracts";
 
+export type CommentAction = Extract<ArtifactAction, { op: "comments" | "comment" | "resolveComment" | "deleteComment" }>;
 export type Identity = { who: string; also?: string[]; projects?: string[] };
 export type ArtifactFile = { path: string; key: string; size: number; type: string };
 export type Manifest = { title: string; kind: ArtifactInfo["kind"]; entry: string; files: ArtifactFile[]; source?: JsonValue };
@@ -25,6 +26,7 @@ export type Artifact = Omit<Manifest, "files" | "source"> & {
 export type Revision = Pick<Artifact, "version" | "title" | "entry" | "kind"> & { createdAt: number | null; author?: string };
 
 export type Action =
+  | (Identity & CommentAction)
   // Internal membership lookup only. Never forward this action or its answer to a client.
   | { op: "project"; id: string }
   | (Identity & { op: "create"; manifest: Manifest })
@@ -42,6 +44,7 @@ export type Action =
   | { op: "resolve"; host: string; token: string; path?: string };
 
 export type Result =
+  | Extract<ArtifactResult, { comments: unknown } | { comment: unknown } | { resolved: boolean }>
   | { ok: false; error: "invalid" | "not_found" | "forbidden" | "conflict" }
   | { ok: true; artifact: Artifact; source?: JsonValue } // source only on the private source action
   | { ok: true; artifacts: Artifact[] } // list

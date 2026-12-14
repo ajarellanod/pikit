@@ -4,6 +4,7 @@ import type { AppContext, Pikit } from "@pikit/core";
 import type { ArtifactAction, ArtifactInfo, ArtifactResult, Artifacts } from "@pikit/contracts";
 import Type from "typebox";
 import type { Accounts } from "./accounts/types.ts";
+import { provideArtifactComments } from "./artifact-comments.ts";
 import { API, bodyOf, checked, json, pageOf, Refused, userRoutes } from "./routes.ts";
 
 const ROOT = `${API}/artifacts`;
@@ -136,6 +137,7 @@ export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accou
     if (!("artifact" in result)) throw new Error("artifacts: expected a revision");
     return json(200, { artifact: shown(result.artifact) });
   });
+  provideArtifactComments(user, { forUser, idOf, run });
 
   user(`GET ${ROOT}`, async (request, ctx, me) => {
     const { service, who } = forUser(me.id);

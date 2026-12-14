@@ -14,7 +14,7 @@ export function validSource(kind: Manifest["kind"], source: unknown): source is 
   return kind === "document" ? isDocument(source) : kind === "design" && isDesign(source);
 }
 
-export async function saveStructured(action: Save, projects: string[], ask: Ask, blob: BlobStore, ctx: AppContext): Promise<Result> {
+export async function saveStructured(action: Save, projects: string[], ask: Ask, blob: BlobStore, ctx: AppContext, audience: (who: string, id: string, ctx: AppContext) => Promise<string[]>): Promise<Result> {
   const { kind, source, title, who } = action;
   if (typeof title !== "string" || !title || title.trim() !== title || title.length > 256 || /[\p{Cc}\p{Cs}]/u.test(title)) return invalid;
   if (!validSource(kind, source)) return invalid;
@@ -33,7 +33,7 @@ export async function saveStructured(action: Save, projects: string[], ask: Ask,
   const manifest = { kind, source, title, entry: file.path, files: [file] };
   await blob.put(file.key, bytes, { contentType: file.type });
   const result = await ask(action.op === "create" ? { op: "create", who, manifest } : {
-    op: "revise", who, projects, manifest, id: action.id, expected: action.expected,
+    op: "revise", who, projects: projects.length ? await audience(who, action.id, ctx) : [], manifest, id: action.id, expected: action.expected,
   }, ctx);
   // Never delete after a lost reply: an immutable revision may already reference the blob.
   if (!result.ok) await blob.delete(file.key).catch(() => ctx.logger.warn("artifacts-sql: could not remove uncommitted render"));
