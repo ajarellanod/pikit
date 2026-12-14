@@ -9,9 +9,9 @@ import type { Action, Artifact, Manifest } from "./types.ts";
 
 const who = "web:ana";
 const ben = "web:ben";
-const missing = { ok: false, error: "not_found" };
-const forbidden = { ok: false, error: "forbidden" };
-const invalid = { ok: false, error: "invalid" };
+const missing = { ok: false, error: "not_found" } as const;
+const forbidden = { ok: false, error: "forbidden" } as const;
+const invalid = { ok: false, error: "invalid" } as const;
 const manifest: Manifest = { title: "Gallery", kind: "gallery", entry: "index.html", files: [{ path: "index.html", key: "blob", size: 1, type: "text/html" }] };
 const post = { op: "comment", who, version: 1, author: "Ana", text: "Review this" } as const;
 const anchor = { kind: "gallery", target: "hero", x: 0, y: 1, quote: "detail" } as const;
