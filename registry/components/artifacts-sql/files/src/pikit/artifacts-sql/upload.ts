@@ -1,16 +1,16 @@
-import type { BlobStore } from "@pikit/contracts";
+import type { BlobStore, Principals } from "@pikit/contracts";
 import type { AppContext, Context } from "@pikit/core";
 import { type BinaryReader, type ExecutionEnv, getOrThrow } from "@pikit/pi-adapter/execution";
 import { defineTool } from "@pikit/pi-adapter/tools";
 import Type from "typebox";
-import { webCaller } from "./caller.ts";
-import type { ArtifactFile, Manifest } from "./types.ts";
+import { artifactCaller, artifactLink } from "./caller.ts";
+import type { Action, ArtifactFile } from "./types.ts";
 
 const MAX_FILES = 3000;
 const MAX_BYTES = 500 * 1024 * 1024;
 const CHUNK = 1024 * 1024;
 
-export type ArtifactUpload = Manifest & { id?: string; version?: number };
+export type ArtifactUpload = Extract<Action, { op: "create" | "revise" }>;
 
 /** A lost acknowledgement may hide a committed version: deleting its blobs would corrupt it. */
 export class ArtifactSaveUncertain extends Error {}
@@ -117,16 +117,20 @@ export function createArtifactTool(deps: {
   origin(): string;
   blob(): BlobStore;
   within(context: Context): AppContext;
-  save(data: ArtifactUpload, context: AppContext): Promise<{ id: string; version: number }>;
+  /** The optional `principals` directory: maps a non-web sender to their web account. */
+  principals?: (() => Principals | undefined) | undefined;
+  audience(who: string, id: string, ctx: AppContext): Promise<string[]>;
+  save(action: ArtifactUpload, context: AppContext): Promise<{ id: string; version: number }>;
 }) {
   return defineTool({
     name: "artifact_save",
-    description: "Save a dedicated workspace directory as a private HTML artifact or gallery and return its chat link. Never publishes. Include only intended assets, never secrets. Hidden files and directories are skipped; symlinks are refused. Up to 3000 files and 500 MiB total. To revise, supply both id and current version.",
+    description: "Save a dedicated workspace directory as an HTML artifact or gallery private to the person you act for, and return its Neural Chat or dashboard link. Never publishes. Include only intended assets, never secrets. Hidden files and directories are skipped; symlinks are refused. Up to 3000 files and 500 MiB total. To revise, supply both id and current version.",
     parameters,
     replay: "unsafe",
     async execute(args, api, context) {
       const ctx = deps.within(context);
-      await webCaller(ctx);
+      const caller = await artifactCaller(ctx, "artifact_save", deps.principals);
+      const { who } = caller;
       const { env } = api;
       if (!env) throw new Error("artifact_save needs a workspace");
       const { id, version, kind = "html" } = args;
@@ -135,7 +139,7 @@ export function createArtifactTool(deps: {
       if ((id === undefined) !== (version === undefined) || (version !== undefined && (!Number.isSafeInteger(version) || version < 1))) {
         throw new Error("artifact_save needs both id and current version for a revision");
       }
-      const origin = deps.origin().replace(/\/$/, "");
+      const origin = deps.origin();
       const dir = await directory(env, args.path, ctx);
       const files = await scan(env, dir, ctx);
       const entry = args.entry ?? (kind === "gallery" && !files.some(f => f.path === "index.html") ? files[0]?.path : "index.html");
@@ -161,8 +165,14 @@ export function createArtifactTool(deps: {
             await reader.close(ctx);
           }
         }
+        const manifest = { title, kind, entry, files };
+        const action: ArtifactUpload = id === undefined ? { op: "create", ...caller, manifest } : {
+          op: "revise", who, id, expected: version!, manifest, projects: await deps.audience(who, id, ctx),
+        };
+        // Staging and project membership checks take time. Never commit for a different or mixed sender.
+        if ((await artifactCaller(ctx, "artifact_save", deps.principals)).who !== who) throw new Error("artifact_save: sender changed");
         ctx.abortSignal?.throwIfAborted();
-        saved = await deps.save({ title, kind, entry, files, ...(id !== undefined && version !== undefined && { id, version }) }, ctx);
+        saved = await deps.save(action, ctx);
       } catch (error) {
         if (!(error instanceof ArtifactSaveUncertain)) {
           let failed = 0;
@@ -173,7 +183,7 @@ export function createArtifactTool(deps: {
         }
         throw error;
       }
-      const link = `${origin}/chat/#/artifacts/${encodeURIComponent(saved.id)}`;
+      const link = artifactLink(origin, who, saved.id);
       return { output: [{ type: "text", text: `Saved artifact ${saved.id} (version ${saved.version}).\n${link}` }] };
     },
   });

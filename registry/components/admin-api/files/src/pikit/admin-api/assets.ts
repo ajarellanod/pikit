@@ -14,7 +14,7 @@
  *   router shows it, and a reload works.
  * - Every answer has a Content-Security-Policy (`CSP`): scripts, styles, fonts, images and API calls
  *   from the same origin only (images also `data:` and `blob:`: one in a transcript, one attached and
- *   not sent yet), no inline script, no framing, forms posted only here and to GitHub (repo-github-app's
+ *   not sent yet), no inline script, no framing of the dashboard, forms posted only here and to GitHub (repo-github-app's
  *   Connect posts its manifest there). Inline styles are allowed: the dialogs'
  *   scroll lock (Radix) sets some, and a style runs no code.
  * - Vite's hashed files (`assets/`) are cached for good; everything else is revalidated.
@@ -72,7 +72,13 @@ export interface Assets {
   serve(pathname: string): Response;
 }
 
-export function createAssets(files: DashboardFiles): Assets {
+export function createAssets(files: DashboardFiles, previewHost?: () => string | undefined): Assets {
+  const headers = () => {
+    const host = previewHost?.();
+    // Only a literal DNS host may enter the policy, never a wildcard or another CSP source.
+    if (!host || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)) return HEADERS;
+    return { ...HEADERS, "content-security-policy": `${CSP}; frame-src 'self' https://${host}/a/v/` };
+  };
   const decoded = new Map<string, Uint8Array<ArrayBuffer>>();
   const bytes = (path: string): Uint8Array<ArrayBuffer> => {
     let found = decoded.get(path);
@@ -87,15 +93,15 @@ export function createAssets(files: DashboardFiles): Assets {
   const has = (path: string): boolean => Object.hasOwn(files, path);
 
   const send = (path: string, cache: string): Response =>
-    new Response(bytes(path), { headers: { ...HEADERS, "content-type": TYPES[extension(path)] ?? "application/octet-stream", "cache-control": cache } });
+    new Response(bytes(path), { headers: { ...headers(), "content-type": TYPES[extension(path)] ?? "application/octet-stream", "cache-control": cache } });
 
-  const notFound = (): Response => new Response("not found", { status: 404, headers: { ...HEADERS, "content-type": "text/plain; charset=utf-8" } });
+  const notFound = (): Response => new Response("not found", { status: 404, headers: { ...headers(), "content-type": "text/plain; charset=utf-8" } });
 
   return {
     built: () => has("index.html"),
     size: () => Object.keys(files).length,
     serve(pathname) {
-      if (pathname === BASE) return new Response(null, { status: 308, headers: { ...HEADERS, location: `${BASE}/` } });
+      if (pathname === BASE) return new Response(null, { status: 308, headers: { ...headers(), location: `${BASE}/` } });
       const raw = pathname.slice(BASE.length + 1);
       const segments = segmentsOf(raw.split("/"));
       const path = segments?.join("/") ?? "";
@@ -106,7 +112,7 @@ export function createAssets(files: DashboardFiles): Assets {
       if (!has("index.html")) {
         return new Response("no dashboard is built here: the project has no src/dashboard/, or it was not built (its own `bun run build`)", {
           status: 404,
-          headers: { ...HEADERS, "content-type": "text/plain; charset=utf-8" },
+          headers: { ...headers(), "content-type": "text/plain; charset=utf-8" },
         });
       }
       return send("index.html", "no-cache");

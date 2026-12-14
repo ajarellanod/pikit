@@ -12,7 +12,8 @@ installed; it also stands on its own, for a script or an agent that reads the se
   `agent.definition` (the agents it lists), `agent.directory` (the live ones, agents-live's: listed
   after them), `agent.tool` and `agent.skill` (the tools and skills agents may have, each with its one
   line), `agent.command` (the commands it lists and runs: its own,
-  runtime-pi's `/compact`, yours). A server (such as `server-bun`) serves the routes. On Cloudflare, also
+  runtime-pi's `/compact`, yours), `artifacts` (the private preview host, in both halves).
+  A server (such as `server-bun`) serves the routes. On Cloudflare, also
   `actor.inbox` in the objects and `actor.mailbox` in the Worker (actors-do).
 - **Targets:** `server` and `durable` (Cloudflare): below, how it works on each. It never reads the
   target: in its start, `actor.inbox`'s `scope` says whether the App is every key's actor (`"all"`, a
@@ -264,9 +265,11 @@ still answers.
 - Every answer has a Content-Security-Policy (`CSP` in `assets.ts`): `default-src 'self'`, scripts
   only from the dashboard's own files (no inline script, no `eval`), styles from its files and inline
   (the dialogs set some), fonts from its files, images from its files, `data:` and `blob:` URLs (an
-  image in a transcript, one attached before it is sent), no framing, forms posted only to itself and
-  to `https://github.com` (repo-github-app's Connect posts its manifest there). Vite's build, its fonts and
-  styles work under it.
+  image in a transcript, one attached before it is sent), forms posted only to itself and to
+  `https://github.com` (repo-github-app's Connect posts its manifest there).
+- The dashboard can frame only its own origin by default. With `artifacts`, it also allows private
+  previews on the first configured host only (`frame-src 'self' https://<artifacts.domains[0]>/a/v/`).
+  No page may frame the dashboard (`frame-ancestors 'none'`, `X-Frame-Options: DENY`).
 - **Every deploy builds it.** On Cloudflare, deployment-cloudflare's `wrangler.jsonc` has a
   `build.command` that, in a project with `src/dashboard/`, runs `bun install --frozen-lockfile` and
   `bun run build` there before wrangler bundles: `pikit up`, `pikit dev`, a `wrangler deploy` by hand

@@ -111,7 +111,7 @@ it("public and single-use guest links to the same revision revoke independently 
 it("an editor appends a document; owner restore preserves editable source and the public pin", async () => {
   const { app, ctx, service, run, item, read } = await fixture();
   try {
-    const source = (text: string) => ({ kind: "document", blocks: [{ id: "private_block", type: "paragraph", text }] });
+    const source = (text: string) => ({ kind: "document", format: 2, value: [{ type: "p", id: "private_block", children: [{ text }] }] });
     const original = source("Original draft");
     const { id } = await item({ op: "create", who, kind: "document", title: "First", source: original });
     await item({ op: "access", who, id, access: { readers: [editor], readerRoles: { [editor]: "editor" } } });
@@ -126,9 +126,14 @@ it("an editor appends a document; owner restore preserves editable source and th
     const link = `https://${host}/a/p/${publication!.token}/`;
     const restore = { op: "restore", who, id, version: 1, expected: 2 } as const;
     expect(await run({ ...restore, who: editor })).toEqual(forbidden);
-    expect(await run({ op: "history", who: editor, id })).toEqual(forbidden);
+    // Editors read history (no authors) and old revisions (no editable source); only owners restore.
+    const editorHistory = await run({ op: "history", who: editor, id });
+    expect(editorHistory).toMatchObject({ ok: true });
+    expect(JSON.stringify(editorHistory)).not.toContain(who);
     const revision = { op: "revision", who, id, version: 1 } as const;
-    expect(await run({ ...revision, who: editor })).toEqual(forbidden);
+    const editorRevision = await run({ ...revision, who: editor });
+    expect(editorRevision).toMatchObject({ ok: true, revision: { version: 1 } });
+    expect(editorRevision).not.toHaveProperty("source");
     const prior = await run(revision);
     if (!("preview" in prior)) throw new Error("missing revision preview");
     expect(await (await read(prior.preview)).text()).toContain("Original draft");
@@ -144,12 +149,14 @@ it("an editor appends a document; owner restore preserves editable source and th
     const preview = await service.preview(editor, restored.artifact, ctx);
     expect(await (await read(preview)).text()).toContain("Original draft");
     expect(await item({ ...edit, expected: 3, source: source("Private revision") })).toMatchObject({ version: 4 });
-    expect((await read(preview)).status).toBe(404);
+    // Editors may still read the older revision they were viewing (history is theirs to read).
+    expect((await read(preview)).status).toBe(200);
     const html = await (await read(link)).text();
     expect(html).toContain("Public copy");
     expect(html).not.toContain("private_block");
     expect((await read(link + "source.json")).status).toBe(404);
     await item({ op: "access", who, id, access: {} });
+    expect((await read(preview)).status).toBe(404);
     expect(await run(head)).toEqual(missing);
     expect(await run({ ...edit, expected: 4 })).toEqual(missing);
   } finally {
@@ -157,31 +164,29 @@ it("an editor appends a document; owner restore preserves editable source and th
   }
 });
 
-it("design comments require a current role; revocation closes the thread and a live preview", async () => {
+it("anchored document comments require a current role; revocation closes the thread and a live preview", async () => {
   const { app, ctx, service, run, item, read } = await fixture();
   try {
-    const source = { kind: "design", width: 256, height: 256, background: "#ffffff", elements: [
-      { id: "box", type: "rect", x: 0, y: 0, width: 100, height: 100, color: "#123456" },
-    ] };
-    const { id } = await item({ op: "create", who, kind: "design", title: "Poster", source });
+    const source = { kind: "document", format: 2, value: [{ type: "h1", id: "box", children: [{ text: "Poster headline 123456" }] }] };
+    const { id } = await item({ op: "create", who, kind: "document", title: "Poster", source });
     const reader = "web:reviewer";
     const grant = { op: "access", who, id } as const;
     const readers = [reader];
-    const anchor = { kind: "design", target: "box", x: 0.5, y: 0.5 } as const;
+    const anchor = { kind: "document", target: "box", quote: "Poster" } as const;
     const post = { op: "comment", id, who: reader, author: "Reviewer", text: "Make this larger", version: 1, anchor } as const;
     const thread = { op: "comments", id, who: reader } as const;
     await item({ ...grant, access: { readers } });
     expect(await run(post)).toEqual(forbidden);
     await item({ ...grant, access: { readers, readerRoles: { [reader]: "commenter" } } });
     expect(await run({ op: "source", who: reader, id })).toEqual(forbidden);
-    expect(await run({ op: "update", who: reader, id, kind: "design", title: "Edit", source, expected: 1 })).toEqual(forbidden);
+    expect(await run({ op: "update", who: reader, id, kind: "document", title: "Edit", source, expected: 1 })).toEqual(forbidden);
     const posted = await run(post);
     if (!("comment" in posted)) throw new Error("comment failed");
     expect(posted.comment).toMatchObject({ mine: true, anchor, text: post.text });
     await evictIndex();
     expect(await run(thread)).toEqual({ ok: true, comments: [posted.comment], canComment: true });
     const preview = await service.preview(reader, await item({ op: "get", who: reader, id }), ctx);
-    expect(await (await read(preview)).text()).toContain("#123456");
+    expect(await (await read(preview)).text()).toContain("Poster headline 123456");
     await item({ ...grant, access: {} });
     expect((await read(preview)).status).toBe(404);
     expect(await run(thread)).toEqual(missing);

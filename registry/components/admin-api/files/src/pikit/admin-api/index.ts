@@ -95,7 +95,8 @@ export default defineComponent({
     const skills = pikit.useKeyed("agent.skill");
     // The slash commands the dashboard lists and runs: its own two below, runtime-pi's, yours.
     const commands = pikit.useKeyed("agent.command");
-    const assets = createAssets(DASHBOARD_FILES);
+    const artifacts = pikit.useOptional("artifacts");
+    const assets = createAssets(DASHBOARD_FILES, () => artifacts.get()?.domains[0]);
     const host = createLocalHost({
       observe: () => observe.get(),
       runtime: () => runtime.get(),

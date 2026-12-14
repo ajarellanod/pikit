@@ -32,7 +32,8 @@ export const worker = defineComponent({
     const auth = pikit.use("admin.auth");
     const mailbox = pikit.use("actor.mailbox");
     const conversations = pikit.use("conversations.directory");
-    const assets = createAssets(DASHBOARD_FILES);
+    const artifacts = pikit.useOptional("artifacts");
+    const assets = createAssets(DASHBOARD_FILES, () => artifacts.get()?.domains[0]);
     const host = createRemoteHost(() => mailbox.get());
     const backend = createAdminBackend({ host: () => host, directory: () => conversations.get(), pageMax: CONVERSATIONS_PER_PAGE });
 

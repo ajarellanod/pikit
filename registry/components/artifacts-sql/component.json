@@ -2,7 +2,7 @@
   "$schema": "../../schema/component.schema.json",
   "name": "artifacts-sql",
   "version": "0.0.1",
-  "description": "Versioned HTML, galleries, documents and designs with private collaboration and revocable publication on isolated hosts.",
+  "description": "Versioned HTML, galleries and documents with private collaboration and revocable publication on isolated hosts.",
   "targets": [
     "server",
     "durable"

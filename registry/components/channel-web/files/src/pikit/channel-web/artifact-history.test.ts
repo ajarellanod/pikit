@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { defineComponent } from "@pikit/core";
 import type { ArtifactAction, Artifacts } from "@pikit/contracts";
 import { CHAT_CLIENT_HEADER } from "./api.ts";
@@ -51,12 +51,60 @@ test("history uses the session, strips secrets and only restores against a check
     expect(calls).toEqual([]);
     const page = await send("history?before=3&limit=1");
     expect(page.headers.get("cache-control")).toBe("no-store");
-    expect(await page.json()).toEqual({ items: [meta], nextBefore: 2 });
-    expect(await (await send("history/2")).json()).toEqual({ revision: meta, preview });
+    const shown = { ...meta, author: { id: "web:ana", name: "ana", mine: true } };
+    expect(await page.json()).toEqual({ items: [shown], nextBefore: 2 });
+    expect(await (await send("history/2")).json()).toEqual({ revision: shown, preview });
     expect(await (await send("restore", restore)).json()).toEqual({ ok: true, version: 4 });
     const base = { who: "web:ana", id: "draft" };
     expect(calls).toEqual([{ ...base, op: "history", before: 3, limit: 1 }, { ...base, op: "revision", version: 2 }, { ...base, op: "restore", ...restore }]);
     expect((await send("restore", { ...restore, expected: 2 })).status).toBe(409);
+  } finally {
+    await worker.app.stop();
+  }
+});
+
+test("revision authors are display names from the accounts, each looked up once per page; never an email or a raw principal as a name", async () => {
+  const accounts = new FakeAccounts();
+  accounts.add("ana").name = "Ana";
+  accounts.add("ben").name = "ben@example.com";
+  accounts.add("cy").name = "Cy";
+  await accounts.ban("cy", true);
+  const lookup = spyOn(accounts, "list");
+  const at = (version: number, author?: string) => ({ version, title: "T", entry: "index.html", kind: "document" as const, createdAt: version, ...(author && { author }) });
+  const history = [at(7, "web:ana"), at(6, "web:ana"), at(5, "dashboard:ops"), at(4, "web:ben"), at(3, "web:cy"), at(2, "web:gone"), at(1)];
+  const service: Artifacts = {
+    domains: [],
+    async preview() { throw new Error("unexpected head preview"); },
+    // Only the owner (ana) sees authors, as the provider strips them for everyone else.
+    async run(action) {
+      const owner = action.who === "web:ana";
+      const strip = <T extends { author?: string }>({ author, ...rest }: T) => (owner && author ? { ...rest, author } : rest);
+      if (action.op === "history") return { ok: true, history: history.map(strip) };
+      if (action.op === "revision") return { ok: true, revision: strip(history.find((each) => each.version === action.version)!), preview: "https://p/x" };
+      throw new Error("unexpected action");
+    },
+  };
+  const unexpected = async () => { throw new Error("unexpected mailbox call"); };
+  const mailbox = defineComponent({ name: "mailbox-test", setup: (pikit) => pikit.provide("actor.mailbox", { send: unexpected, call: unexpected, stream: unexpected }) });
+  const provider = defineComponent({ name: "artifacts-test", setup: (pikit) => pikit.provide("artifacts", service) });
+  const worker = await serve([secretsOf(), mailbox, testDirectory().provider(), provider, createChannelWebWorker(accounts.wiring())], {}, "durable");
+  try {
+    type Page = { items: { author?: unknown }[]; revision: { author?: unknown } };
+    const send = async (path: string, user = "ana"): Promise<Page> => (await worker.fetch(`/chat/api/artifacts/draft/${path}`, { headers: FakeAccounts.session(user) })).json() as Promise<Page>;
+    lookup.mockClear();
+    const { items } = await send("history");
+    expect(items.map((each) => each.author)).toEqual([
+      { id: "web:ana", name: "Ana", mine: true }, { id: "web:ana", name: "Ana", mine: true },
+      { id: "dashboard:ops", name: "Operator", mine: false }, { id: "web:ben", name: "Collaborator", mine: false },
+      { id: "web:cy", name: "Collaborator", mine: false }, { id: "web:gone", name: "Collaborator", mine: false }, undefined,
+    ]);
+    // ana, ben, cy and gone once each; never the operator.
+    expect(lookup.mock.calls.map(([query]) => query.q).sort()).toEqual(["ana", "ben", "cy", "gone"]);
+    expect((await send("history/5")).revision.author).toEqual({ id: "dashboard:ops", name: "Operator", mine: false });
+    lookup.mockClear();
+    // A commenter's page has no authors, and asks the accounts nothing.
+    expect((await send("history", "ben")).items.every((each) => !("author" in each))).toBe(true);
+    expect(lookup).not.toHaveBeenCalled();
   } finally {
     await worker.app.stop();
   }

@@ -18,7 +18,8 @@ dashboard (`/admin/`) stays as it is: nothing of it in the users' page.
 
 - **Provides:** `http.route`: the chat API (`/chat/api/*`, `api.ts`), better-auth's routes
   (`/chat/api/auth/*`), the page's files (`/chat/*`), and the operator's routes over the users
-  (`/admin/api/channel-web/*`, `admin-api.ts`). A stage of the `conversation.describe` pipeline: who a
+  (`/admin/api/channel-web/*`, `admin-api.ts`) and, with an `artifacts` provider, over every artifact
+  (`/admin/api/artifacts*`, `artifact-admin-routes.ts`). A stage of the `conversation.describe` pipeline: who a
   conversation is with, for the dashboard: its user's name (else email) and email, the user and chat
   ids, and a link to the Web users page showing that user (`/channel-web?user=<id>`, which the view
   opens searching for them). On Cloudflare the conversation's object reads the user with one call to
@@ -440,7 +441,13 @@ With `artifacts-sql`, `/chat/api/config` includes `artifacts: true`. Open the li
 relative to `/chat/api/artifacts` except guest redemption. Only redemption works without a session.
 Writes require `x-pikit-chat: 1`.
 
-- **Library:** `GET` lists work; `GET /:id` opens it. `POST` creates a private document or design.
+- **Library:** `GET` lists work (`limit`, `offset`, and filters applied before paging: `q` title
+  substring, `kind` `html|gallery|document`, `owner` `me|shared`, `sort` `updated|created|title`;
+  items may carry `excerpt`, `count` and `thumbnail: true`); `GET /:id` opens it.
+  `GET /:id/thumbnail` serves the bundle-root image (png, jpeg or webp, `nosniff`, private 5-minute
+  cache). `GET /:id/download` returns a ZIP of the current files to any reader (`?version=N` owner
+  only), documents also `?format=html` or `?format=md` (owner and editors), as an attachment with
+  `cache-control: no-store`; never a shareable link. `POST` creates a private document or design.
   Owners and editors read `GET /:id/source` and save with `POST /:id/source` (`title`, `kind`,
   `source`, `expected` current version). **Preview saved** shows the saved revision. On a conflict (`409`),
   save the local draft as a private copy or discard and reload; edits are not merged.
@@ -449,9 +456,18 @@ Writes require `x-pikit-chat: 1`.
   `DELETE /:id/comments/:comment`; only the owner can `POST /:id/comments/:comment/resolve` to
   resolve or reopen a thread.
 - **Owner only:** `POST /:id/access` replaces grants with `emails` (verified accounts, `readerRoles`
-  keyed by lowercase address) or `project` with `projectRole`. Roles default to `viewer`; send
-  `{emails:[]}` to clear account and project access. `GET /:id/history` lists versions and
-  `GET /:id/history/:version` previews one. `POST /:id/restore` with `{version, expected}` appends
+  keyed by lowercase address), `project` with `projectRole`, or both. Roles default to `viewer`; send
+  `{emails:[]}` to clear account and project access. The owner's `GET /:id` lists those readers as
+  `emails` and `readerRoles` (what `access` takes) and as `people: [{id, email, name, role}]` (`id` the
+  `web:` principal, `role` defaulting to `viewer`). `GET /:id/people/search?q=` finds whom to add:
+  `{people: [{id, name, email}]}`, at most 8 verified, unbanned accounts whose name or email holds `q`
+  (2 to 200 characters), never the caller or the owner; one accounts page per call, none for a
+  non-owner (`403`). `GET /:id/history` lists versions and
+  `GET /:id/history/:version` previews one (also for editors and commenters, read-only, without
+  authors). For the owner each revision's `author` is `{id, name, mine}`: the principal, a name from
+  the accounts (`Collaborator` for an unknown, banned or email-like one; `Operator` for
+  `dashboard:`), and whether it is the caller's; each author is looked up once per page.
+  `POST /:id/restore` with `{version, expected}` appends
   the older content as a new revision. `POST` or `DELETE /:id/publish` pins or revokes a public
   version. `DELETE /:id` removes the artifact.
 - **Guests:** the owner lists, invites or revokes with `GET`, `POST` or `DELETE /:id/guests`.
@@ -459,6 +475,39 @@ Writes require `x-pikit-chat: 1`.
   emailed code to `POST /chat/api/artifact-guests/redeem` without credentials. No session is created;
   reloading the page loses the preview and the code cannot be reused. The page frames only the first
   configured preview host under `/a/v/`. See [email and gateway setup](../artifacts-sql/README.md).
+
+### Operator routes
+
+`/admin/api/artifacts*` (`artifact-admin-routes.ts`, served by the Worker on Cloudflare and the App
+on a server) answer like the operator's other routes: `404` without `admin.auth`, `401` without an
+operator; with a session cookie, a change needs `x-pikit-admin: 1` (the auth's rule; a bearer token
+needs none). The operator always acts as `dashboard:<operator id>`, from the verified operator, never
+from the request. The routes on one artifact are the chat's, with the same bodies and JSON:
+`POST` (a document owned by `dashboard:<operator>`), `GET /:id`, `GET`/`POST /:id/source`,
+`GET /:id/history`, `GET /:id/history/:version` (with a document's `source`),
+`POST /:id/restore`, `POST /:id/access`, `POST`/`DELETE /:id/publish`, `GET`/`POST /:id/comments`,
+`POST /:id/comments/:comment/resolve`, `POST /:id/comments/:comment/apply`,
+`DELETE /:id/comments/:comment`, `GET /:id/people`, `GET /:id/people/search`, `GET /:id/download`,
+`GET /:id/thumbnail`. On any
+artifact the operator sees and changes what its owner does (emails, roles, project, publication), but
+`owner` stays actual ownership (`false` on someone else's): the detail says `operator: true`,
+`ownerId` (the principal), `ownerName` and `ownerEmail` (from the accounts, banned users too) and the
+project's `projectName` (from `projects`, when installed). A comment's author is the operator id
+(`Operator` when it is an email address). There is no `DELETE /:id` (an operator never removes) and
+no guest invitation (the owner's, in the chat).
+
+`GET /admin/api/artifacts` is the inventory, never a user's library: `limit` (1 to 100, default 50),
+`offset`, `q` (literal title substring), `owner` (a principal, `web:<id>` or `dashboard:<id>`),
+`assistant`, `project` (an id), `kind` (`html|gallery|document`), `from` and `to` (last update, epoch
+ms) and `visibility` (`private|shared|public`); a malformed one is `400`. It answers
+`{items, nextOffset?, total, stats}`: each item `{id, title, kind, version, createdAt, updatedAt,
+owner, assistant?, project?, shared, bytes, files, comments, publication?: {host, version, expiresAt?}}`
+(here `owner` is the principal) with `ownerName`, `ownerEmail` and `projectName` when known;
+`stats` is `{bytes, files, versions, published, shared, comments}` over every match. Names are looked
+up once per page; an unreachable accounts or projects store leaves them out (logged), never fails the
+page. `artifact-admin-routes.test.ts` covers the refusals (no `admin.auth`, no operator, a chat session,
+a cookie without the header), an operator's edit, restore, sharing, publication and moderation of
+another user's artifact, no removal, and the inventory's filters.
 
 ## The page
 

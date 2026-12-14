@@ -32,24 +32,28 @@ test("comments require the chat session and write header, validate bounds and ta
       expect((await worker.fetch(root + suffix, { method, headers: { [CHAT_CLIENT_HEADER]: "1" } })).status).toBe(401);
       if (method !== "GET") expect((await worker.fetch(root + suffix, { method, headers: FakeAccounts.session("ben") })).status).toBe(400);
     }
-    const anchor = { kind: "design", target: "header", x: 0.2, y: 0.5 } as const;
+    const anchor = { kind: "gallery", target: "header", x: 0.2, y: 0.5 } as const;
+    const page = { kind: "page", target: "page", x: 0.1, y: 0.9, w: 1440, sy: 0.25 } as const;
     const create = { version: 1, text: "Feedback", anchor };
     for (const bad of [
       { text: " " }, { text: "x".repeat(2001) }, { version: 0 }, { who: "web:ana" }, { author: "Ana" }, { role: "editor" }, { threadId: "other" },
       { anchor: { ...anchor, x: -1 } }, { anchor: { ...anchor, y: undefined } }, { anchor: { ...anchor, extra: "field" } },
+      { anchor: { ...anchor, kind: "design" } }, { anchor: { ...page, target: "frame" } }, { anchor: { ...page, y: undefined } },
+      { anchor: { ...page, w: 0 } }, { anchor: { ...page, sy: 2 } }, { anchor: { ...page, quote: "x" } },
     ]) expect((await post({ ...create, ...bad })).status).toBe(400);
-    expect((await post({ text: "a".repeat(21 * 1024) })).status).toBe(413);
+    expect((await post({ text: "a".repeat(65 * 1024) })).status).toBe(413);
     expect((await post({ resolved: "yes" }, "/msg/resolve")).status).toBe(400);
     expect(calls).toEqual([]);
     const list = await worker.fetch(root + "?who=web:ana", { headers });
     expect(list.headers.get("cache-control")).toBe("no-store");
     expect(await list.json()).toEqual({ comments: [], canComment: true });
     expect((await post(create)).status).toBe(201);
+    expect((await post({ ...create, anchor: page })).status).toBe(201);
     expect((await post({ resolved: true }, "/msg/resolve")).status).toBe(403);
     expect((await worker.fetch(root + "/msg", { method: "DELETE", headers })).status).toBe(200);
     const base = { id: "draft", who: "web:ben" };
     expect(calls).toEqual([
-      { ...base, op: "comments" }, { ...base, op: "comment", ...create, author: "Ben" },
+      { ...base, op: "comments" }, { ...base, op: "comment", ...create, author: "Ben" }, { ...base, op: "comment", ...create, anchor: page, author: "Ben" },
       { ...base, op: "resolveComment", commentId: "msg", resolved: true }, { ...base, op: "deleteComment", commentId: "msg" },
     ]);
   } finally {

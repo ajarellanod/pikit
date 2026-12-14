@@ -1146,6 +1146,19 @@ test("the page's files: /chat redirects to /chat/, which says no page is built (
   expect(cspOf(avatarHosts(["google", "github", "corp"]))).toContain("img-src 'self' data: blob: https://*.googleusercontent.com https://avatars.githubusercontent.com;");
 });
 
+test("the server App serves the operator's artifact routes behind admin.auth, as dashboard:<operator>", async () => {
+  const asked: string[] = [];
+  const stats = { bytes: 0, files: 0, versions: 0, published: 0, shared: 0, comments: 0 };
+  const artifacts = defineComponent({
+    name: "artifacts-test",
+    setup: (pikit) => pikit.provide("artifacts", { domains: ["preview.example.com"], preview: async () => "", run: async ({ who }) => (asked.push(who), { ok: true, inventory: { items: [], total: 0, stats } }) }),
+  });
+  const c = await chat({ admin: true, components: [artifacts] });
+  expect((await c.served.fetch("/admin/api/artifacts")).status).toBe(401);
+  expect(await (await c.served.fetch("/admin/api/artifacts", { headers: OPERATOR })).json()).toEqual({ items: [], total: 0, stats });
+  expect(asked).toEqual(["dashboard:ops"]);
+});
+
 test("the operator's routes: absent without admin.auth (404); with it 401 without an operator; list, invite (the link answered once, never logged), ban, unban, reset, remove (their conversations leave the list)", async () => {
   const without = await chat();
   expect((await without.served.fetch("/admin/api/channel-web/users", { headers: OPERATOR })).status).toBe(404);

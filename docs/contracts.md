@@ -60,7 +60,7 @@ for (const c of createChannelConformance(() => myFixture())) test(`${c.group}: $
 | `workspace` | single | execution-boat, execution-gondolin, execution-remote, workspace-local | execution-serve, artifacts-sql?, channel-google-chat?, channel-telegram?, channel-telegram-webhook?, channel-web?, runtime-pi?, tool-bash?, tool-edit?, tool-read?, tool-space-files?, tool-write? | `createWorkspaceConformance` (`@pikit/pi-adapter/testing/neutral`) |
 | `scheduler` | single | scheduler-sql | scheduler-admit, scheduler-routines, tool-schedule | `createSchedulerConformance` (scheduler-sql's `conformance.ts`; declared by scheduler-sql, below) |
 | `memory` | single | memory-sql | memory-recall, memory-summaries, channel-web?, projects-context?, projects-sql? | `createMemoryConformance` (memory-sql's `conformance.ts`; declared by memory-sql, below) |
-| `artifacts` | single | artifacts-sql | channel-web? | experimental: provider and HTTP cases |
+| `artifacts` | single | artifacts-sql | admin-api?, channel-web? | experimental: provider and HTTP cases |
 | `projects` | single | projects-sql | projects-context, artifacts-sql?, channel-web?, memory-recall?, tool-space-files? | `createProjectsConformance`, with `changeLogCases` |
 | `space.files` | single | tool-space-files | channel-web?, projects-context? | `changeLogCases` in its provider's suite (tool-space-files' `space-files.test.ts`, and the workerd lane) |
 | `principals` | single | none | artifacts-sql?, channel-web?, memory-recall? | none (no kit provider: neural-agents' people directory) |
@@ -1225,18 +1225,42 @@ Experimental, provided by `artifacts-sql`. A trusted channel supplies `who` and 
 name, never a page or model. `run` checks ownership, named grants or current project membership.
 
 - `access` replaces the audience: `readers` with optional `readerRoles` keyed by granted principal,
-  or `project` with `projectRole`. A role alone grants nothing. Non-owners see their `role`, not the
+  and/or `project` with `projectRole`. A role alone grants nothing; a caller holding both grants gets
+  the higher role, and a named grant survives leaving the project. Non-owners see their `role`, not the
   audience or publication. A viewer (default) sees the current revision and its comments; a commenter
   can also post and reply; an editor can also read structured `source` and append revisions.
-- `create` and `update` take a title, kind (`document` or `design`) and validated JSON source.
-  `update` keeps the kind and requires `expected` to match the head or returns `conflict`. The
+- `dashboard:<operator>` principals come only from trusted dashboard ingress. They may do what an owner
+  does on any artifact except `remove`; they cannot `list` and use `inventory` (all objects, filtered,
+  no bearer tokens or keys). Their revisions record them as author; ownership never changes. Their
+  single reads (`get`, a save's result) say `operator: true` and `ownedBy`, the owner's principal.
+- `create` and `update` take a title, kind `document` and a format 2 source (an allowlisted Plate
+  value; format 1 sources are returned migrated). Designs are no longer created.
+  `update` keeps the kind and requires `expected` to match the head or returns `conflict`. A save by
+  the head's author within 10 minutes of that revision's first save replaces it in place (`coalesced`,
+  same version) unless it is version 1, a restore, publicly pinned, invited or commented on. The
   source stays separate from the render. Workspace bundles and blob keys are provider concerns.
 - `comments` returns messages and `canComment`. Replies inherit the thread's revision and optional
-  anchor. Authors may delete their own visible messages; the owner may delete any, resolve or reopen
-  threads and see earlier revisions' comments. Deleting one message preserves the others.
-- Owner only: `history` (newest first, `before` exclusive), `revision` with a private preview, and
-  `restore` of an older version as `expected + 1` without changing grants or publication. Only the
-  owner changes access, publishes, unpublishes or removes the artifact.
+  anchor (`gallery`, `document` or `page`; stored `design` anchors are only read). Authors may delete
+  their own visible messages; a thread's author (still a commenter), the owner and operators resolve or
+  reopen it; the owner and operators delete any message and see earlier revisions' comments.
+  `comment` takes up to 10 `mentions` (web principals with channel-supplied names): only those with
+  access now (owner, named readers, current project members) are kept, never the author, and returned
+  as `mentioned` for notification. `people` lists who may be mentioned. A new thread anchored on a
+  document block may carry a `suggestion` (Markdown, 16 KiB) for that block; `applySuggestion`
+  (owner, editor, operator, with `expected`) replaces the block in one update and resolves the thread.
+- A gallery's `get` carries `items` from the bundle's validated `artifact.json`, as plain data. Deleting one message preserves the others.
+- `list` filters before paging: `q` (literal, ASCII case-insensitive title substring), `kind`,
+  `owner` (`me` or `shared`) and `sort` (`updated`, `created`, `title`). Its items add a document's
+  `excerpt` and a gallery's `artifact.json` item `count`; list and detail flag `thumbnail` when the head
+  has `thumbnail.png|jpg|webp` (at most 512 KiB) at its root.
+- Optional `download` (ZIP of a revision's files, or a document as `md` for source readers or its
+  `html` render) and `thumbnail` return a stream for the channel to serve on its own session, never a
+  bearer URL. Readers get the head; only owners and operators an older `version`.
+- Owner, operator, editor or commenter: `history` (newest first, `before` exclusive, `restoredFrom` on
+  restores) and `revision` with a private preview; viewers neither. Only owners and operators see
+  `author` and, for documents, the revision's `source`. Owner or
+  operator: `restore` of an older version as `expected + 1` without changing grants or publication. Only the
+  owner or an operator changes access, publishes or unpublishes; only the owner removes the artifact.
 - `domains` lists isolated content hosts. `preview` issues a temporary bearer URL for one revision;
   each file request rechecks access. Optional `guests` lets the owner list, invite and revoke. A
   recipient redeems an emailed single-use code for a read-only preview, not an account or session.

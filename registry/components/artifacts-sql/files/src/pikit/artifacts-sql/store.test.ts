@@ -69,7 +69,7 @@ test("project access replaces readers, requires current membership and exposes o
   await item({ ...share, access: { readers: [reader] } });
   expect(await run(lookup)).toEqual({ ok: true });
   expect(await run({ ...share, projects: ["p10"] })).toEqual(forbidden);
-  expect(await run({ ...share, projects: [project], access: { project, readers: [reader] } })).toEqual(invalid);
+  expect(await run({ ...share, projects: [project], access: { project, readers: [reader, reader] } })).toEqual(invalid);
   expect((await item({ op: "get", who: reader, id })).owned).toBe(false);
   await item({ ...share, projects: [project] });
   expect(await run(lookup)).toEqual({ ok: true, project });
