@@ -46,12 +46,24 @@ migration turns stored design revisions into `html` (their render) and drops the
 
 A gallery bundle may carry `artifact.json` at its root: `{"items":[{"id","title","src","width"?,"height"?,"group"?}]}`,
 up to 500 items, ids `[A-Za-z0-9_-]{1,64}`, each `src` a file of the same revision. A gallery's
-detail read returns them as `items`; an invalid file returns none. It is data, never HTML.
+detail read returns them as `items`; an invalid file returns none. It is data, never HTML. A library
+page returns their `count` instead: read once per head through the reader's own checks and kept in
+`artifacts_sql_summaries` with each document's `excerpt` (derived, keyed to the head's version and
+update time, deleted with the artifact).
+
+A bundle-root `thumbnail.jpg`, `thumbnail.png` or `thumbnail.webp` of that type and at most 512 KiB
+makes `thumbnail: true` on list and detail; `artifact_save` records it like any other file, so a
+sandbox screenshot written there before saving is enough. `list-query.ts` holds the read predicate and
+the library filters (`q` is an `instr` on `lower(title)`: literal, ASCII case-insensitive), within the
+100-binding limit; `downloads.ts` the stored ZIP writer and Markdown/HTML exports; `thumbnails.ts` the
+image lookup.
 
 ## Sharing
 
-The owner grants verified accounts or a project `viewer`, `commenter` or `editor` access to the latest
-revision. Only the owner can browse and restore history, change grants, invite guests, publish or delete.
+The owner grants verified accounts and/or a project `viewer`, `commenter` or `editor` access to the
+latest revision; with both, the higher role wins and a named grant survives leaving the project.
+Editors and commenters browse history and preview older revisions read-only (no authors, no restore).
+Only the owner can restore, change grants, invite guests, publish or delete.
 A dashboard operator (`dashboard:<id>`, issued only by authenticated dashboard routes and the operator's
 own dashboard runs) may do all of that on any artifact except delete it, never lists a user's library
 (`inventory` instead) and is credited as the author of their revisions; ownership never changes.

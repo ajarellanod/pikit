@@ -6,16 +6,17 @@ Pi's loop nor file attachments. A chat link identifies an artifact; it grants no
 
 ## Who can do what
 
-New work is private. The owner can grant up to 64 verified accounts individual roles **or** give one
-project a role. The project's current membership, not a cached listing, decides access. Conversation
+New work is private. The owner can grant up to 64 verified accounts individual roles **and** give one
+project a role (either, both or neither). Someone with both grants gets the higher role; leaving the
+project keeps a named grant. The project's current membership, not a cached listing, decides access. Conversation
 participants get no automatic grant. Signed-in collaborators follow the latest saved revision.
 
 | Role | Access |
 | --- | --- |
 | Viewer (default) | Open the current render and read its review threads. |
-| Commenter | Also start threads and reply to open ones. |
+| Commenter | Also start threads and reply to open ones, and browse earlier revisions read-only (no authors). |
 | Editor | Also read the current structured source and append revisions, including via an enabled agent tool. |
-| Owner | Also see all revisions and threads, restore, moderate, change access, invite guests, publish and delete. |
+| Owner | Also see all threads and revision authors, download older revisions, restore, moderate, change access, invite guests, publish and delete. |
 | Dashboard operator | Everything the owner can on any artifact except delete; browses all of them in the inventory, never through a user's library. Their revisions are credited to them; ownership stays. |
 
 Threads stay on their revision. A gallery item or document block ID, or a point on an HTML page
@@ -41,6 +42,18 @@ across the artifact, 2000 characters each. Guest and public previews never inclu
 - `artifacts-sql:index` commits a complete revision in SQL after staging immutable bytes in `storage.blob`.
   A stale version conflicts; there is no real-time merge. Restoring an older version appends a new one
   visible to today's audience. It does not restore old permissions, move comments or republish.
+
+## Library and downloads
+
+- The library list filters before paging: a literal title search, kind, mine or shared with me, and
+  sort by updated, created or title. Documents carry a short text `excerpt`, galleries the item
+  `count` of a valid `artifact.json` (read once per head, then cached in SQL).
+- A bundle may include `thumbnail.png`, `thumbnail.jpg` or `thumbnail.webp` at its root (at most
+  512 KiB). The list and detail then say `thumbnail: true` and the chat serves it to readers on their
+  session. Documents have none.
+- Any reader downloads the current revision as a ZIP of its files (stored, uncompressed, streamed);
+  documents also as HTML (the render) or Markdown (owner, operator and editors, from the source). Only
+  owners and operators download older revisions. Downloads are session-only, never links.
 
 ## Sharing outside chat
 

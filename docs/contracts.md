@@ -1225,7 +1225,8 @@ Experimental, provided by `artifacts-sql`. A trusted channel supplies `who` and 
 name, never a page or model. `run` checks ownership, named grants or current project membership.
 
 - `access` replaces the audience: `readers` with optional `readerRoles` keyed by granted principal,
-  or `project` with `projectRole`. A role alone grants nothing. Non-owners see their `role`, not the
+  and/or `project` with `projectRole`. A role alone grants nothing; a caller holding both grants gets
+  the higher role, and a named grant survives leaving the project. Non-owners see their `role`, not the
   audience or publication. A viewer (default) sees the current revision and its comments; a commenter
   can also post and reply; an editor can also read structured `source` and append revisions.
 - `dashboard:<operator>` principals come only from trusted dashboard ingress. They may do what an owner
@@ -1240,8 +1241,16 @@ name, never a page or model. `run` checks ownership, named grants or current pro
   their own visible messages; a thread's author (still a commenter), the owner and operators resolve or
   reopen it; the owner and operators delete any message and see earlier revisions' comments.
 - A gallery's `get` carries `items` from the bundle's validated `artifact.json`, as plain data. Deleting one message preserves the others.
-- Owner or operator: `history` (newest first, `before` exclusive), `revision` with a private preview, and
-  `restore` of an older version as `expected + 1` without changing grants or publication. Only the
+- `list` filters before paging: `q` (literal, ASCII case-insensitive title substring), `kind`,
+  `owner` (`me` or `shared`) and `sort` (`updated`, `created`, `title`). Its items add a document's
+  `excerpt` and a gallery's `artifact.json` item `count`; list and detail flag `thumbnail` when the head
+  has `thumbnail.png|jpg|webp` (at most 512 KiB) at its root.
+- Optional `download` (ZIP of a revision's files, or a document as `md` for source readers or its
+  `html` render) and `thumbnail` return a stream for the channel to serve on its own session, never a
+  bearer URL. Readers get the head; only owners and operators an older `version`.
+- Owner, operator, editor or commenter: `history` (newest first, `before` exclusive) and `revision`
+  with a private preview; viewers neither, and only owners and operators see `author`. Owner or
+  operator: `restore` of an older version as `expected + 1` without changing grants or publication. Only the
   owner or an operator changes access, publishes or unpublishes; only the owner removes the artifact.
 - `domains` lists isolated content hosts. `preview` issues a temporary bearer URL for one revision;
   each file request rechecks access. Optional `guests` lets the owner list, invite and revoke. A

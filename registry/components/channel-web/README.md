@@ -440,7 +440,13 @@ With `artifacts-sql`, `/chat/api/config` includes `artifacts: true`. Open the li
 relative to `/chat/api/artifacts` except guest redemption. Only redemption works without a session.
 Writes require `x-pikit-chat: 1`.
 
-- **Library:** `GET` lists work; `GET /:id` opens it. `POST` creates a private document or design.
+- **Library:** `GET` lists work (`limit`, `offset`, and filters applied before paging: `q` title
+  substring, `kind` `html|gallery|document`, `owner` `me|shared`, `sort` `updated|created|title`;
+  items may carry `excerpt`, `count` and `thumbnail: true`); `GET /:id` opens it.
+  `GET /:id/thumbnail` serves the bundle-root image (png, jpeg or webp, `nosniff`, private 5-minute
+  cache). `GET /:id/download` returns a ZIP of the current files to any reader (`?version=N` owner
+  only), documents also `?format=html` or `?format=md` (owner and editors), as an attachment with
+  `cache-control: no-store`; never a shareable link. `POST` creates a private document or design.
   Owners and editors read `GET /:id/source` and save with `POST /:id/source` (`title`, `kind`,
   `source`, `expected` current version). **Preview saved** shows the saved revision. On a conflict (`409`),
   save the local draft as a private copy or discard and reload; edits are not merged.
@@ -449,9 +455,10 @@ Writes require `x-pikit-chat: 1`.
   `DELETE /:id/comments/:comment`; only the owner can `POST /:id/comments/:comment/resolve` to
   resolve or reopen a thread.
 - **Owner only:** `POST /:id/access` replaces grants with `emails` (verified accounts, `readerRoles`
-  keyed by lowercase address) or `project` with `projectRole`. Roles default to `viewer`; send
+  keyed by lowercase address), `project` with `projectRole`, or both. Roles default to `viewer`; send
   `{emails:[]}` to clear account and project access. `GET /:id/history` lists versions and
-  `GET /:id/history/:version` previews one. `POST /:id/restore` with `{version, expected}` appends
+  `GET /:id/history/:version` previews one (also for editors and commenters, read-only, without
+  authors). `POST /:id/restore` with `{version, expected}` appends
   the older content as a new revision. `POST` or `DELETE /:id/publish` pins or revokes a public
   version. `DELETE /:id` removes the artifact.
 - **Guests:** the owner lists, invites or revokes with `GET`, `POST` or `DELETE /:id/guests`.
