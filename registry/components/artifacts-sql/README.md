@@ -45,4 +45,4 @@ commit acknowledgement deliberately preserves bytes. Removal cuts off future req
 copies. Orphaned bytes need an operator retention policy.
 
 Run `bun test registry/components/artifacts-sql/` and the channel's `artifact-*.test.ts` from the kit.
-See [Artifacts](../../../features/artifacts.md) for the design and deployment checks.
+See [features/artifacts.md](https://github.com/ajarellanod/pikit/blob/main/features/artifacts.md) for the design and deployment checks.
