@@ -9,7 +9,18 @@ Pi's loop nor file attachments. A chat link identifies an artifact; it grants no
 New work is private. The owner can grant up to 64 verified accounts individual roles **and** give one
 project a role (either, both or neither). Someone with both grants gets the higher role; leaving the
 project keeps a named grant. The project's current membership, not a cached listing, decides access. Conversation
-participants get no automatic grant. Signed-in collaborators follow the latest saved revision.
+participants get no automatic grant, except that a tool saving from a project conversation may create
+the work shared with that project as editor (the project comes from the conversation, never from the
+model or a page, and the caller must be a current member). Signed-in collaborators follow the latest
+saved revision. Readers see which assistant created it.
+
+**Requesting access** (as in Google Docs): a signed-in person who opens a link they cannot read gets
+`404` with `canRequest: true` (the same for an unknown id) and may ask the owner, with an optional
+message of up to 500 characters. The answer never reveals whether the artifact exists, is already
+readable or was asked for: only real requests are stored, one pending per artifact and person, at
+most 20 per person per hour (the rest are dropped silently). Only then may the channel tell the
+owner. The owner or an operator sees `pendingRequests`, lists them and approves with a role (a named
+grant added or updated; the project and other grants unchanged) or denies.
 
 | Role | Access |
 | --- | --- |

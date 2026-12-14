@@ -1235,6 +1235,9 @@ name, never a page or model. `run` checks ownership, named grants or current pro
   single reads (`get`, a save's result) say `operator: true` and `ownedBy`, the owner's principal.
 - `create` and `update` take a title, kind `document` and a format 2 source (an allowlisted Plate
   value; format 1 sources are returned migrated). Designs are no longer created.
+  `create` may carry a trusted `project` (set by tools from the conversation, never by a model or a
+  page): the caller must be a current member, and the artifact is created shared with it as editor in
+  the same commit. Revisions never change access.
   `update` keeps the kind and requires `expected` to match the head or returns `conflict`. A save by
   the head's author within 10 minutes of that revision's first save replaces it in place (`coalesced`,
   same version) unless it is version 1, a restore, publicly pinned, invited or commented on. The
@@ -1249,6 +1252,16 @@ name, never a page or model. `run` checks ownership, named grants or current pro
   document block may carry a `suggestion` (Markdown, 16 KiB) for that block; `applySuggestion`
   (owner, editor, operator, with `expected`) replaces the block in one update and resolves the thread.
 - A gallery's `get` carries `items` from the bundle's validated `artifact.json`, as plain data. Deleting one message preserves the others.
+  Any reader's `get` and `list` carry `assistant`, the agent whose tool created it.
+- `requestAccess` (a signed-in web person, optional `message` up to 500 characters) answers
+  `{ok: true, requested: true}` for an unknown id, a readable one, a duplicate or a rate-limited request
+  alike; only a real request is stored (one pending per artifact and principal, 20 per principal per
+  hour) and only then returns `notify: {owner, title}`, for the channel to tell the owner, never the
+  requester. Owner or operator: `requests` lists the pending ones (`[{id, principal, message?,
+  createdAt}]`), `decideRequest` approves (adds or updates the requester's named grant with `role`,
+  default viewer; other grants and the project unchanged) or denies, answering `decided`; `conflict`
+  once decided or with 64 named readers. Their `get` adds `pendingRequests` when there are any; an
+  `access` that names a requester settles their request.
 - `list` filters before paging: `q` (literal, ASCII case-insensitive title substring), `kind`,
   `owner` (`me` or `shared`) and `sort` (`updated`, `created`, `title`). Its items add a document's
   `excerpt` and a gallery's `artifact.json` item `count`; list and detail flag `thumbnail` when the head
