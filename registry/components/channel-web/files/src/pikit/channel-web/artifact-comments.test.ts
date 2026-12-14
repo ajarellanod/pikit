@@ -32,7 +32,7 @@ test("comments require the chat session and write header, validate bounds and ta
       expect((await worker.fetch(root + suffix, { method, headers: { [CHAT_CLIENT_HEADER]: "1" } })).status).toBe(401);
       if (method !== "GET") expect((await worker.fetch(root + suffix, { method, headers: FakeAccounts.session("ben") })).status).toBe(400);
     }
-    const anchor = { kind: "design", target: "header", x: 0.2, y: 0.5 };
+    const anchor = { kind: "design", target: "header", x: 0.2, y: 0.5 } as const;
     const create = { version: 1, text: "Feedback", anchor };
     for (const bad of [
       { text: " " }, { text: "x".repeat(2001) }, { version: 0 }, { who: "web:ana" }, { author: "Ana" }, { role: "editor" }, { threadId: "other" },

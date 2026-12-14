@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/bui/Button";
 import { LoaderGrid } from "@/components/bui/LoadingState";
 import { ArtifactShare } from "./artifact-share";
+import { ArtifactComments } from "./artifact-comments";
 import { ErrorNote } from "@/components/pikit/error-note";
 import { type ArtifactDetail, ARTIFACTS_PATH, artifactPath, visibilityOf } from "@/lib/artifacts";
 import { useGet } from "@/lib/client";
@@ -17,6 +18,7 @@ function PageTitle({ title }: { title: string }) {
 function Viewer({ id, close }: { id: string; close?: () => void }) {
   const read = useGet<ArtifactDetail>(artifactPath(id));
   const [sharing, setSharing] = useState(false);
+  const [comments, setComments] = useState(false);
   const detail = read.error ? undefined : read.data;
   const item = detail?.artifact;
   return (
@@ -30,6 +32,7 @@ function Viewer({ id, close }: { id: string; close?: () => void }) {
           <h1 className="text-[13px] font-medium"><span className="block truncate">{item?.title ?? "Artifact"}</span></h1>
           {item && <p className="truncate text-[12px] text-ink-3">v{item.version} · {visibilityOf(item)}</p>}
         </div>
+        {item && <Button variant={comments ? "secondary" : "quiet"} aria-expanded={comments} onClick={() => setComments(!comments)}>Comments</Button>}
         <Button variant="quiet" className="btn-icon" disabled={read.loading} onClick={read.reload} aria-label="Reload preview" title="Reload preview (preview links expire after one hour)">
           <RefreshDouble width={17} height={17} />
         </Button>
@@ -42,6 +45,7 @@ function Viewer({ id, close }: { id: string; close?: () => void }) {
         )}
       </header>
       {sharing && detail?.artifact.owner && <ArtifactShare detail={detail} loading={read.loading} reload={read.reload} close={() => setSharing(false)} />}
+      {comments && item && <ArtifactComments key={item.id} artifact={item} />}
       {read.error ? (
         <div className="p-5"><ErrorNote error={read.error} title="Couldn't open this artifact" /></div>
       ) : !detail ? (
