@@ -472,7 +472,16 @@ export function replaceBlock(document: DocumentV2, target: string, markdown: str
   const taken = idsIn([...document.value.slice(0, index), ...document.value.slice(index + 1)], new Set([target]));
   const fresh = (): string => { let id: string; do id = newId(); while (taken.has(id)); taken.add(id); return id; };
   // Nested ids from the parser are never set; top-level ones are replaced.
-  const blocks = documentFromMarkdown(markdown).value.map((block, i) => ({ ...block, id: i === 0 ? target : fresh() }));
+  const parsed = documentFromMarkdown(markdown).value;
+  const original = document.value[index]!;
+  const only = parsed.length === 1 ? parsed[0]! : undefined;
+  // A suggestion is the block's plain text (the rail's field): a lone plain paragraph takes the place of the
+  // target's words only, so a list item stays a list item and a heading a heading.
+  const keepsKind = only !== undefined && only.type === "p" && only.indent === undefined && only.listStyleType === undefined &&
+    original.children.every((child) => isText(child) || child.type === "a");
+  const blocks = keepsKind
+    ? [{ ...original, children: only.children }]
+    : parsed.map((block, i) => ({ ...block, id: i === 0 ? target : fresh() }));
   const next: DocumentV2 = { ...document, value: [...document.value.slice(0, index), ...blocks, ...document.value.slice(index + 1)] };
   return isDocumentV2(next) ? next : undefined;
 }

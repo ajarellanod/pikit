@@ -222,3 +222,15 @@ test("replaceBlock keeps the target id, gives new blocks unused ids and refuses 
   expect(new Set(next.value.map((b) => b.id)).size).toBe(3);
   expect(replaceBlock(source, "nope", "x")).toBeUndefined();
 });
+
+test("replaceBlock with plain text keeps the block's kind: a list item stays one, a heading too", () => {
+  const source: DocumentV2 = { kind: "document", format: 2, value: [
+    { type: "p", id: "l1", indent: 1, listStyleType: "disc", children: [{ text: "Young professionals, 25–40" }] },
+    { type: "h2", id: "h1", children: [{ text: "Audience" }] },
+  ] };
+  const list = replaceBlock(source, "l1", "Young professionals, 25–45")!;
+  expect(list.value[0]).toEqual({ type: "p", id: "l1", indent: 1, listStyleType: "disc", children: [{ text: "Young professionals, 25–45" }] });
+  expect(replaceBlock(source, "h1", "Who")!.value[1]).toEqual({ type: "h2", id: "h1", children: [{ text: "Who" }] });
+  // Markdown that names another kind still wins.
+  expect(replaceBlock(source, "h1", "# Who")!.value[1]!.type).toBe("h1");
+});
