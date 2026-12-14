@@ -4,6 +4,7 @@ import type { AppContext, Pikit } from "@pikit/core";
 import type { ArtifactAction, ArtifactInfo, Artifacts } from "@pikit/contracts";
 import Type from "typebox";
 import type { Accounts } from "./accounts/types.ts";
+import { provideGuestRoutes } from "./artifact-guests.ts";
 import { API, bodyOf, checked, json, pageOf, Refused, userRoutes } from "./routes.ts";
 
 const ROOT = `${API}/artifacts`;
@@ -79,6 +80,7 @@ function shown(info: ArtifactInfo, emails?: string[]) {
 
 export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accounts; artifacts(): Artifacts | undefined }): void {
   const user = userRoutes(pikit, options.accounts);
+  provideGuestRoutes(pikit, user, options.artifacts, idOf);
   const forUser = (userId: string) => {
     const service = options.artifacts();
     if (service === undefined) throw new Refused(404, "not_found", "artifacts are not available here");
