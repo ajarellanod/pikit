@@ -1231,7 +1231,8 @@ name, never a page or model. `run` checks ownership, named grants or current pro
   can also post and reply; an editor can also read structured `source` and append revisions.
 - `dashboard:<operator>` principals come only from trusted dashboard ingress. They may do what an owner
   does on any artifact except `remove`; they cannot `list` and use `inventory` (all objects, filtered,
-  no bearer tokens or keys). Their revisions record them as author; ownership never changes.
+  no bearer tokens or keys). Their revisions record them as author; ownership never changes. Their
+  single reads (`get`, a save's result) say `operator: true` and `ownedBy`, the owner's principal.
 - `create` and `update` take a title, kind `document` and a format 2 source (an allowlisted Plate
   value; format 1 sources are returned migrated). Designs are no longer created.
   `update` keeps the kind and requires `expected` to match the head or returns `conflict`. A save by

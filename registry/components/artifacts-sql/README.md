@@ -67,6 +67,8 @@ Only the owner can restore, change grants, invite guests, publish or delete.
 A dashboard operator (`dashboard:<id>`, issued only by authenticated dashboard routes and the operator's
 own dashboard runs) may do all of that on any artifact except delete it, never lists a user's library
 (`inventory` instead) and is credited as the author of their revisions; ownership never changes.
+Their reads carry `operator: true` and `ownedBy` (the owner's principal). The web channel serves them at
+`/admin/api/artifacts*` ([operator routes](../channel-web/README.md#operator-routes)).
 A thread's author (while still a commenter), the owner and operators resolve or reopen it.
 Comments may mention up to 10 people with access now (`people` lists them); a new thread anchored on a
 document block may suggest Markdown for it, which the owner, an editor or an operator applies once

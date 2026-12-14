@@ -23,6 +23,8 @@ export type ArtifactInfo = {
   owned: boolean;
   /** The caller is operating through the dashboard. May manage and restore, not delete. */
   operator?: true;
+  /** Operator reads only: the owner's principal (`web:<id>` or `dashboard:<operator>`), for showing who owns it. */
+  ownedBy?: string;
   /** Authenticated non-owner's grant on the current revision. Editors may append with an expected version. */
   role?: ArtifactRole;
   /** Owner or operator. Replace with named readers, a project, or both (a reader who leaves the project keeps
