@@ -23,7 +23,11 @@ Threads stay on their revision. A gallery item or document block ID, or a point 
 scroll fraction), is an optional anchor, not a command to the preview. Older design-layer anchors stay
 readable; new ones are refused. A reply inherits that anchor. Authors can delete their own visible
 messages without deleting replies. The thread's author (while a commenter), the owner and operators
-can resolve or reopen it. Limit: 200 messages
+can resolve or reopen it. A comment may mention up to 10 people who have access now (the owner, named
+readers, current project members; never guests or public visitors); the others are dropped, and the
+chat answers with who was kept so it can notify them. A new thread on a document block may suggest
+Markdown for that block; the owner, an editor or an operator applies it once as one save, which
+resolves the thread and records the version. Limit: 200 messages
 across the artifact, 2000 characters each. Guest and public previews never include review threads.
 
 ## Saving and restoring
@@ -39,7 +43,11 @@ across the artifact, 2000 characters each. Guest and public previews never inclu
   The tool can read or replace one block by ID. The provider renders escaped text and stores
   editable source separately, never as a downloadable file in the render.
 - `artifacts-sql:index` commits a complete revision in SQL after staging immutable bytes in `storage.blob`.
-  A stale version conflicts; there is no real-time merge. Restoring an older version appends a new one
+  A stale version conflicts; there is no real-time merge. Autosaves coalesce: a document save by the
+  head's author within 10 minutes of that revision's first save replaces it (same version number, new
+  render; the old bytes stay orphaned) unless it is version 1, a restore, the published or invited
+  version, or has comments. Someone holding that version number gets no conflict for the replaced
+  content; compare `updatedAt`. Restoring an older version appends a new one
   visible to today's audience. It does not restore old permissions, move comments or republish.
 
 ## Sharing outside chat
