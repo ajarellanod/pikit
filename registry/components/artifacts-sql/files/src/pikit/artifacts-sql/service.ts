@@ -1,5 +1,6 @@
 import type { AppContext } from "@pikit/core";
-import type { ArtifactAction, ArtifactResult, Artifacts, Principals, ProjectStore } from "@pikit/contracts";
+import type { ArtifactAction, ArtifactResult, Artifacts, BlobStore, Principals, ProjectStore } from "@pikit/contracts";
+import { saveStructured } from "./editor.ts";
 import type { Action, Result } from "./types.ts";
 import { encodePath, type Tickets } from "./tickets.ts";
 
@@ -9,6 +10,7 @@ export type Ask = (action: Action, ctx: AppContext) => Promise<Result>;
 export function createService(deps: {
   domains: readonly string[];
   ask: Ask;
+  blob(): BlobStore;
   projects(): ProjectStore | undefined;
   principals(): Principals | undefined;
   tickets(): Tickets;
@@ -68,12 +70,14 @@ export function createService(deps: {
       if (!who.startsWith("web:") || who.length === 4) return { ok: false, error: "invalid" };
       if (action.op === "list") return list(action, ctx);
       if (action.op === "publish" && !domains.includes(action.host)) return { ok: false, error: "invalid" };
-      const projects = action.op === "get" ? await audience(who, action.id, ctx) : [];
+      const projects = action.op === "get" || action.op === "source" || action.op === "update" ? await audience(who, action.id, ctx) : [];
       if (action.op === "access" && action.access.project !== undefined) {
         if (!await member(who, action.access.project, ctx)) return { ok: false, error: "forbidden" };
         projects.push(action.access.project);
       }
-      const result = await ask({ ...action, projects }, ctx);
+      const result = action.op === "create" || action.op === "update"
+        ? await saveStructured(action, projects, ask, deps.blob(), ctx)
+        : await ask({ ...action, projects }, ctx);
       if (!result.ok || "removed" in result) return result;
       if (!("artifact" in result)) throw new Error("artifacts-sql: unexpected result");
       if (!result.artifact.owned) delete result.artifact.access;
