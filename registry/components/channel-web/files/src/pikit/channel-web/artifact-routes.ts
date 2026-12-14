@@ -1,7 +1,7 @@
 /** The session supplies the only identity. `artifacts.run` checks current project membership and
  * ownership; only the owner may translate addresses to web accounts or see the audience and link. */
 import type { AppContext, Pikit } from "@pikit/core";
-import type { ArtifactAction, ArtifactInfo, Artifacts } from "@pikit/contracts";
+import type { ArtifactAction, ArtifactInfo, ArtifactResult, Artifacts } from "@pikit/contracts";
 import Type from "typebox";
 import type { Accounts } from "./accounts/types.ts";
 import { API, bodyOf, checked, json, pageOf, Refused, userRoutes } from "./routes.ts";
@@ -24,6 +24,18 @@ const PublishBody = Type.Object(
   },
   { additionalProperties: false },
 );
+
+const Version = Type.Integer({ minimum: 1, maximum: 2_147_483_647 });
+const RestoreBody = Type.Object({ version: Version, expected: Version }, { additionalProperties: false });
+
+function versionOf(raw: string) {
+  if (!/^[1-9][0-9]{0,9}$/.test(raw)) throw new Refused(400, "invalid_request", "invalid version");
+  return checked(Version, Number(raw));
+}
+
+function revisionOf({ version, createdAt, title, kind, entry, author }: Extract<ArtifactResult, { revision: unknown }>["revision"]) {
+  return { version, createdAt, title, kind, entry, author };
+}
 
 function idOf(request: Request): string {
   const id = new URL(request.url).pathname.split("/")[4] ?? "";
@@ -102,6 +114,31 @@ export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accou
     const info = await get(service, who, idOf(request), ctx);
     const artifact = shown(info, info.owned ? await emailsOf(info, options.accounts(), ctx) : undefined);
     return json(200, { artifact, preview: await service.preview(who, info, ctx), domains: service.domains });
+  });
+
+  user(`GET ${ROOT}/:id/history`, async (request, ctx, me) => {
+    const { service, who } = forUser(me.id);
+    const { limit } = pageOf(request);
+    const before = new URL(request.url).searchParams.get("before");
+    const result = await run(service, { op: "history", who, id: idOf(request), limit, ...(before !== null && { before: versionOf(before) }) }, ctx);
+    if (!("history" in result)) throw new Error("artifacts: expected history");
+    return json(200, { items: result.history.map(revisionOf), nextBefore: result.nextBefore });
+  });
+
+  user(`GET ${ROOT}/:id/history/:version`, async (request, ctx, me) => {
+    const { service, who } = forUser(me.id);
+    const version = versionOf(new URL(request.url).pathname.split("/")[6] ?? "");
+    const result = await run(service, { op: "revision", who, id: idOf(request), version }, ctx);
+    if (!("revision" in result)) throw new Error("artifacts: expected revision");
+    return json(200, { revision: revisionOf(result.revision), preview: result.preview });
+  });
+
+  user(`POST ${ROOT}/:id/restore`, async (request, ctx, me) => {
+    const { service, who } = forUser(me.id);
+    const { version, expected } = checked(RestoreBody, await bodyOf(request, BODY));
+    const result = await run(service, { op: "restore", who, id: idOf(request), version, expected }, ctx);
+    if (!("restored" in result)) throw new Error("artifacts: expected restore");
+    return json(200, { ok: true, version: result.restored });
   });
 
   user(`POST ${ROOT}/:id/access`, async (request, ctx, me) => {
