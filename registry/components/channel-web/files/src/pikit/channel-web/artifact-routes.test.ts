@@ -93,7 +93,7 @@ test("list and detail return only UI fields, with a viewer-bound preview and own
   expect(calls).toEqual([{ op: "list", who: "web:ana", limit: 50, offset: 0 }]);
   expect(lookup).not.toHaveBeenCalled();
   expect(previews).toEqual([]);
-  expect(await (await send("/draft")).json()).toEqual({ artifact: { ...artifact, emails: ["ben@example.com"], people: [{ id: "web:ben", email: "ben@example.com", name: "ben", role: "viewer" }] }, preview, domains });
+  expect(await (await send("/draft")).json()).toEqual({ artifact: { ...artifact, emails: ["ben@example.com"], people: [{ id: "web:ben", email: "ben@example.com", name: "ben", role: "viewer" }], pendingRequests: 0 }, preview, domains });
   lookup.mockClear();
   const reader = await send("/draft?who=web:ana", "GET", undefined, "ben");
   expect(await reader.json()).toEqual({ artifact: { ...item, owner: false }, preview, domains });

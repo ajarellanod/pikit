@@ -197,3 +197,28 @@ it("anchored document comments require a current role; revocation closes the thr
     await app.stop();
   }
 });
+
+it("access requests on the Durable Object: one pending per person, decided by the owner across eviction", async () => {
+  const { app, ctx, run, item } = await fixture();
+  try {
+    const source = { kind: "document", format: 2, value: [{ type: "p", id: "b1", children: [{ text: "Plan" }] }] };
+    const { id } = await item({ op: "create", who, kind: "document", title: "Plan", source });
+    const asker = "web:asker";
+    const requested = { ok: true, requested: true };
+    expect(await run({ op: "requestAccess", who: asker, id: "unknown" })).toEqual(requested);
+    expect(await run({ op: "requestAccess", who: asker, id, message: "May I?" })).toEqual({ ...requested, notify: { owner: who, title: "Plan" } });
+    expect(await run({ op: "requestAccess", who: asker, id })).toEqual(requested);
+    await evictIndex();
+    expect(await item({ op: "get", who, id })).toMatchObject({ pendingRequests: 1 });
+    const listed = await run({ op: "requests", who, id });
+    if (!("requests" in listed)) throw new Error(JSON.stringify(listed));
+    expect(listed.requests).toMatchObject([{ principal: asker, message: "May I?" }]);
+    expect(await run({ op: "decideRequest", who, id, requestId: listed.requests[0]!.id, approve: true, role: "commenter" }))
+      .toMatchObject({ decided: { principal: asker, approved: true, role: "commenter" } });
+    expect(await item({ op: "get", who: asker, id })).toMatchObject({ role: "commenter" });
+    expect(await run({ op: "requestAccess", who: asker, id })).toEqual(requested);
+    expect(await run({ op: "requests", who, id })).toEqual({ ok: true, requests: [] });
+  } finally {
+    await app.stop();
+  }
+});

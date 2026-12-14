@@ -24,12 +24,13 @@ const thumbnailSql = `v.kind != 'document' AND EXISTS (SELECT 1 FROM ${FILES} t 
   AND t.size <= ${MAX_THUMBNAIL_BYTES} AND (${THUMBNAILS.map(({ path, type }) => `(t.path = '${path}' AND t.type = '${type}')`).join(" OR ")}))`;
 const EXCERPT = 160;
 
-export type ListQuery = Pick<Extract<Action, { op: "list" }>, "q" | "kind" | "owner" | "sort">;
+export type ListQuery = Pick<Extract<Action, { op: "list" }>, "q" | "kind" | "owner" | "sort" | "project">;
 const SORTS = { updated: "a.updated_at DESC, a.id", created: "a.created_at DESC, a.id", title: "lower(v.title), v.title, a.id" } as const;
 
 export function validQuery(a: ListQuery): boolean {
-  const { q, kind, owner, sort } = a;
+  const { q, kind, owner, sort, project } = a;
   return (q === undefined || (typeof q === "string" && q.length >= 1 && q.length <= 256 && !/[\p{Cc}\p{Cs}]/u.test(q))) &&
+    (project === undefined || (typeof project === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(project))) &&
     (kind === undefined || kind === "html" || kind === "gallery" || kind === "document") &&
     (owner === undefined || owner === "me" || owner === "shared") &&
     (sort === undefined || Object.hasOwn(SORTS, sort));
@@ -59,7 +60,7 @@ export function excerptOf(source: unknown): string | undefined {
 type Head = Pick<Artifact, "id" | "title" | "kind" | "entry" | "version"> & {
   owner: string; created_at: number; updated_at: number; project: string | null; project_role: Role;
   host: string | null; token: string | null; pinned: number | null; expires_at: number | null;
-  direct: number; thumb: number; excerpt: string | null; item_count: number | null; summarized: number | null; has_json: number;
+  direct: number; thumb: number; assistant: string | null; excerpt: string | null; item_count: number | null; summarized: number | null; has_json: number;
 };
 const marks = (values: readonly unknown[]) => values.map(() => "?").join(",");
 const best = (roles: Role[]): Role | undefined => roles.includes("editor") ? "editor" : roles.includes("commenter") ? "commenter" : roles.length ? "viewer" : undefined;
@@ -108,6 +109,8 @@ export async function visible(tx: SqlStatements, caller: Identity, now: number, 
     filterParams.push(query.q);
   }
   if (query.kind !== undefined) { filters.push("v.kind = ?"); filterParams.push(query.kind); }
+  // Only that project's artifacts; readable as for any page (owned, named, or a member given in `projects`).
+  if (query.project !== undefined) { filters.push("a.project = ?"); filterParams.push(query.project); }
   if (query.owner === "me") filters.push("a.owner IN (SELECT p FROM me)");
   if (query.owner === "shared") filters.push("a.owner NOT IN (SELECT p FROM me)");
   if (id !== undefined) { filters.push("a.id = ?"); filterParams.push(id); }
@@ -125,6 +128,7 @@ export async function visible(tx: SqlStatements, caller: Identity, now: number, 
     const batch = await tx.query<Head>(
       `WITH me(p) AS (VALUES ${people.map(() => "(?)").join(",")})
        SELECT a.*, v.title, v.kind, v.entry, ${direct} AS direct, ${thumbnailSql} AS thumb,
+         (SELECT c.assistant FROM artifacts_sql_creators c WHERE c.id = a.id) AS assistant,
          s.excerpt, s.count AS item_count, s.id IS NOT NULL AS summarized,
          EXISTS (SELECT 1 FROM ${FILES} j WHERE j.id = a.id AND j.version = a.version AND j.path = 'artifact.json') AS has_json
        FROM ${ITEMS} a JOIN ${VERSIONS} v ON v.id = a.id AND v.version = a.version
@@ -151,6 +155,7 @@ export async function visible(tx: SqlStatements, caller: Identity, now: number, 
     const item: Artifact = { id, title, entry, kind, version, createdAt, updatedAt, owned: people.includes(r.owner) };
     const grants = readers.filter((row) => row.id === id);
     if (r.thumb) item.thumbnail = true;
+    if (r.assistant !== null) item.assistant = r.assistant;
     // Only a library page computes summaries; a single read would show a stale or missing one.
     if (page) {
       if (r.excerpt !== null && r.kind === "document") item.excerpt = r.excerpt;

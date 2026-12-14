@@ -156,7 +156,7 @@ test("the operator edits, restores, shares and publishes another user's artifact
   expect(await detail.json()).toEqual({
     artifact: {
       id: "draft", title: "Draft", kind: "document", version: 3, updatedAt: NOW, owner: false, operator: true,
-      emails: ["ben@example.com"], readerRoles: { "ben@example.com": "editor" }, people: [{ id: "web:ben", email: "ben@example.com", name: "Ben", role: "editor" }], projectRole: "commenter", project: "team",
+      emails: ["ben@example.com"], readerRoles: { "ben@example.com": "editor" }, people: [{ id: "web:ben", email: "ben@example.com", name: "Ben", role: "editor" }], projectRole: "commenter", project: "team", pendingRequests: 0,
       publication: { url: "https://share.example.com/a/p/token/", version: 2 },
       ownerId: "web:ana", ownerName: "Ana", ownerEmail: "ana@example.com", projectName: "Team",
     },

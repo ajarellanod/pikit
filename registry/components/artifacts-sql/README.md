@@ -54,7 +54,8 @@ update time, deleted with the artifact).
 A bundle-root `thumbnail.jpg`, `thumbnail.png` or `thumbnail.webp` of that type and at most 512 KiB
 makes `thumbnail: true` on list and detail; `artifact_save` records it like any other file, so a
 sandbox screenshot written there before saving is enough. `list-query.ts` holds the read predicate and
-the library filters (`q` is an `instr` on `lower(title)`: literal, ASCII case-insensitive), within the
+the library filters (`q` is an `instr` on `lower(title)`: literal, ASCII case-insensitive; `project` is
+`a.project = ?`, the service asking membership in that project only), within the
 100-binding limit; `downloads.ts` the stored ZIP writer and Markdown/HTML exports; `thumbnails.ts` the
 image lookup.
 
@@ -76,6 +77,20 @@ document block may suggest Markdown for it, which the owner, an editor or an ope
 that revision's first save replaces it in place unless it is v1, a restore, published, invited or
 commented on. Owners and operators get a document revision's source for comparing versions.
 Review threads stay in chat, not in the bundle. See [channel-web](../channel-web/README.md#artifacts-optional).
+
+A `create` (structured, or an upload's manifest) may carry a trusted `project`, which the tools take
+from the conversation: the service checks the caller is a current member (`membership(who, project,
+ctx)` from `createService` gives an upload its `projects`; the store refuses a `project` not among
+them) and stores `{project, projectRole: "editor"}` in the create's commit. `audienceCovers(artifact,
+{project})` (service.ts) says whether a project conversation's members can all read it. `get` and
+`list` carry the creating `assistant` for any reader.
+
+Access requests live in `artifacts_sql_requests` (`requests.ts`): `requestAccess` stores a request
+only from a web principal who cannot read an existing artifact, one pending per artifact and person,
+at most 20 per person per hour, and answers the same `{ok:true, requested:true}` in every other case
+(adding `notify: {owner, title}` only when stored). Owners and operators list (`requests`) and decide
+(`decideRequest`: approve with a role into the named grants, or deny). Decided rows are pruned lazily
+once older than an hour; `access` granting a requester settles their request; removal deletes them.
 
 Guest access requires an HTTPS chat origin and optional `email.send` in the **default App only**:
 `artifacts-sql:index` sends the email, not `artifacts-sql-worker`. Without either, guest access is

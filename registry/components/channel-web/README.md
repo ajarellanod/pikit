@@ -442,8 +442,11 @@ relative to `/chat/api/artifacts` except guest redemption. Only redemption works
 Writes require `x-pikit-chat: 1`.
 
 - **Library:** `GET` lists work (`limit`, `offset`, and filters applied before paging: `q` title
-  substring, `kind` `html|gallery|document`, `owner` `me|shared`, `sort` `updated|created|title`;
-  items may carry `excerpt`, `count` and `thumbnail: true`); `GET /:id` opens it.
+  substring, `kind` `html|gallery|document`, `owner` `me|shared`, `sort` `updated|created|title`,
+  `project` (a project id: only those shared with it that the caller may read, membership checked);
+  items may carry `excerpt`, `count`, `thumbnail: true` and `assistant`, the creating agent); `GET /:id`
+  opens it. When the caller cannot read it, or it does not exist (the same answer), `GET /:id` is `404`
+  `{error: "not_found", message, canRequest: true}`.
   `GET /:id/thumbnail` serves the bundle-root image (png, jpeg or webp, `nosniff`, private 5-minute
   cache). `GET /:id/download` returns a ZIP of the current files to any reader (`?version=N` owner
   only), documents also `?format=html` or `?format=md` (owner and editors), as an attachment with
@@ -470,6 +473,14 @@ Writes require `x-pikit-chat: 1`.
   `POST /:id/restore` with `{version, expected}` appends
   the older content as a new revision. `POST` or `DELETE /:id/publish` pins or revokes a public
   version. `DELETE /:id` removes the artifact.
+- **Access requests:** `POST /:id/request-access` with `{message?}` (at most 500 characters, plain
+  text) is always `202 {ok: true}` for a well-formed request: it never says whether the artifact
+  exists, is already readable or was asked for. Only a stored request calls the optional
+  `onAccessRequest({id, title, owner, requester, name, message?}, ctx)` of `provideArtifactRoutes` (to tell the
+  owner; failures are logged). The owner's `GET /:id` has `pendingRequests` (a number);
+  `GET /:id/requests` lists them as `{requests: [{id, principal, name, email?, message?, createdAt}]}`
+  and `POST /:id/requests/:request` with `{approve, role?}` (`viewer`, `commenter` or `editor`, approval
+  only) answers `{ok: true, decided: {id, principal, approved, role?}}` (`409` once decided).
 - **Guests:** the owner lists, invites or revokes with `GET`, `POST` or `DELETE /:id/guests`.
   This is not an account invitation. At `/chat/#/guest/<invitation>` the recipient submits the
   emailed code to `POST /chat/api/artifact-guests/redeem` without credentials. No session is created;
@@ -488,7 +499,8 @@ from the request. The routes on one artifact are the chat's, with the same bodie
 `POST /:id/restore`, `POST /:id/access`, `POST`/`DELETE /:id/publish`, `GET`/`POST /:id/comments`,
 `POST /:id/comments/:comment/resolve`, `POST /:id/comments/:comment/apply`,
 `DELETE /:id/comments/:comment`, `GET /:id/people`, `GET /:id/people/search`, `GET /:id/download`,
-`GET /:id/thumbnail`. On any
+`GET /:id/thumbnail`, `GET /:id/requests`, `POST /:id/requests/:request` (no `request-access` and no
+`canRequest`: an operator reads everything). On any
 artifact the operator sees and changes what its owner does (emails, roles, project, publication), but
 `owner` stays actual ownership (`false` on someone else's): the detail says `operator: true`,
 `ownerId` (the principal), `ownerName` and `ownerEmail` (from the accounts, banned users too) and the

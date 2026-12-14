@@ -82,6 +82,7 @@
   "replay": {
     "tools": {
       "artifact_edit": "unsafe",
+      "artifact_share": "unsafe",
       "artifact_save": "unsafe"
     }
   },

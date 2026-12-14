@@ -47,6 +47,9 @@ const PublishBody = Type.Object(
   { additionalProperties: false },
 );
 
+const RequestBody = Type.Object({ message: Type.Optional(Type.String({ maxLength: 500 })) }, { additionalProperties: false });
+const DecideBody = Type.Object({ approve: Type.Boolean(), role: Type.Optional(Role) }, { additionalProperties: false });
+
 const Version = Type.Integer({ minimum: 1, maximum: 2_147_483_647 });
 const RestoreBody = Type.Object({ version: Version, expected: Version }, { additionalProperties: false });
 
@@ -72,13 +75,16 @@ const SEARCH_PAGE = 50;
 export const KINDS = ["html", "gallery", "document"] as const;
 const SORTS = ["updated", "created", "title"] as const;
 
-/** Library filters: `q` (title substring), `kind`, `owner=me|shared`, `sort=updated|created|title`. */
+/** Library filters: `q` (title substring), `kind`, `owner=me|shared`, `sort=updated|created|title`, `project`
+ * (only those shared with that project; the service checks membership). */
 function listQueryOf(request: Request) {
   const params = new URL(request.url).searchParams;
   const q = params.get("q")?.trim();
   const kind = params.get("kind");
   const owner = params.get("owner");
   const sort = params.get("sort");
+  const project = params.get("project");
+  if (project !== null && !/^[A-Za-z0-9_-]{1,128}$/.test(project)) throw new Refused(400, "invalid_request", "project is a project id");
   if ((q !== undefined && (q.length > 256 || /[\p{Cc}\p{Cs}]/u.test(q))) || (kind !== null && !(KINDS as readonly string[]).includes(kind)) ||
       (owner !== null && owner !== "me" && owner !== "shared") || (sort !== null && !(SORTS as readonly string[]).includes(sort))) {
     throw new Refused(400, "invalid_request", "q is at most 256 characters; kind html, gallery or document; owner me or shared; sort updated, created or title");
@@ -86,6 +92,7 @@ function listQueryOf(request: Request) {
   return {
     ...(q && { q }), ...(kind !== null && { kind: kind as (typeof KINDS)[number] }),
     ...(owner !== null && { owner: owner as "me" | "shared" }), ...(sort !== null && { sort: sort as (typeof SORTS)[number] }),
+    ...(project !== null && { project }),
   };
 }
 
@@ -162,11 +169,12 @@ const manages = (info: ArtifactInfo): boolean => info.owned || info.operator ===
 
 /** What a page sees of `info`. `owner` is actual ownership; an operator's view says `operator: true`. */
 export function shown(info: ArtifactInfo, readers?: Awaited<ReturnType<typeof emailsOf>>) {
-  const { id, title, kind, version, updatedAt, owned, access, publication, items, excerpt, count, thumbnail } = info;
+  const { id, title, kind, version, updatedAt, owned, access, publication, items, excerpt, count, thumbnail, assistant } = info;
   // Gallery items come only with a detail read; they are inert data, paths within the revision.
   const item = {
     id, title, kind, version, updatedAt, owner: owned, ...(items && { items }),
     ...(excerpt !== undefined && { excerpt }), ...(count !== undefined && { count }), ...(thumbnail && { thumbnail }),
+    ...(assistant !== undefined && { assistant }),
   };
   if (!manages(info)) return { ...item, role: info.role };
   return {
@@ -184,6 +192,16 @@ export interface ArtifactApiOptions {
   accounts(): Accounts;
   /** More fields of a detail read (an operator's: who owns it, the project's name). */
   detail?(info: ArtifactInfo, ctx: AppContext, caller: ArtifactCaller): Promise<Record<string, unknown>>;
+  /** A detail read that finds nothing (unknown or unreadable, the same) says `canRequest: true`: the
+   * caller may ask for access (`POST <root>/:id/request-access`, the chat's). */
+  canRequest?: boolean;
+}
+
+/** The `:requestId` of `<root>/:id/requests/:requestId` (segment 6). */
+function requestIdOf(request: Request): string {
+  const id = new URL(request.url).pathname.split("/")[6] ?? "";
+  if (!/^[0-9a-f]{48}$/.test(id)) throw new Refused(404, "not_found", "no such request");
+  return id;
 }
 
 /**
@@ -252,9 +270,40 @@ export function provideArtifactApi(route: ArtifactRoute, root: string, options: 
 
   route(`GET ${root}/:id`, async (request, ctx, caller) => {
     const { service, who } = caller;
-    const info = await get(service, who, idOf(request), ctx);
-    const artifact = { ...shown(info, manages(info) ? await emailsOf(info, options.accounts(), ctx) : undefined), ...(await options.detail?.(info, ctx, caller)) };
+    let info: ArtifactInfo;
+    try {
+      info = await get(service, who, idOf(request), ctx);
+    } catch (error) {
+      // The same body for an unknown id and an unreadable one.
+      if (options.canRequest && error instanceof Refused && error.status === 404) return json(404, { error: "not_found", message: error.message, canRequest: true });
+      throw error;
+    }
+    const managed = manages(info);
+    const artifact = {
+      ...shown(info, managed ? await emailsOf(info, options.accounts(), ctx) : undefined),
+      ...(managed && { pendingRequests: info.pendingRequests ?? 0 }), ...(await options.detail?.(info, ctx, caller)),
+    };
     return json(200, { artifact, preview: await service.preview(who, info, ctx), domains: service.domains });
+  });
+
+  // Owner or operator (the provider refuses others): pending access requests with the requesters' names and emails.
+  route(`GET ${root}/:id/requests`, async (request, ctx, { service, who }) => {
+    const result = await run(service, { op: "requests", who, id: idOf(request) }, ctx);
+    if (!("requests" in result)) throw new Error("artifacts: expected requests");
+    const requests = await Promise.all(result.requests.map(async ({ id, principal, message, createdAt }) => {
+      const user = principal.startsWith("web:") ? await account(options.accounts(), "id", principal.slice(4), ctx).catch(() => undefined) : undefined;
+      const name = user && displayName(user);
+      return { id, principal, name: name ?? "Collaborator", ...(user && { email: user.email.toLowerCase() }), ...(message !== undefined && { message }), createdAt };
+    }));
+    return json(200, { requests });
+  });
+
+  route(`POST ${root}/:id/requests/:request`, async (request, ctx, { service, who }) => {
+    const { approve, role } = checked(DecideBody, await bodyOf(request, 1024));
+    if (role !== undefined && !approve) throw new Refused(400, "invalid_request", "a role only with an approval");
+    const result = await run(service, { op: "decideRequest", who, id: idOf(request), requestId: requestIdOf(request), approve, ...(role && { role }) }, ctx);
+    if (!("decided" in result)) throw new Error("artifacts: expected a decision");
+    return json(200, { ok: true, decided: result.decided });
   });
 
   route(`GET ${root}/:id/history`, async (request, ctx, { service, who }) => {
@@ -342,13 +391,35 @@ export function serviceOf(artifacts: () => Artifacts | undefined): Artifacts {
   return service;
 }
 
-export function provideArtifactRoutes(pikit: Pikit, options: { accounts(): Accounts; artifacts(): Artifacts | undefined }): void {
+/** A stored access request, for telling the owner (never the requester): `requester` and `name` are who asked. */
+export type ArtifactAccessNotice = { id: string; title: string; owner: string; requester: string; name: string; message?: string };
+
+export function provideArtifactRoutes(pikit: Pikit, options: {
+  accounts(): Accounts; artifacts(): Artifacts | undefined;
+  /** Tell `owner` someone asked for access. Called only for a stored request; its failures are logged. */
+  onAccessRequest?(notice: ArtifactAccessNotice, ctx: AppContext): Promise<void>;
+}): void {
   const user = userRoutes(pikit, options.accounts);
   provideGuestRoutes(pikit, user, options.artifacts, idOf);
   // Do not use email addresses as fallback display names.
   const route: ArtifactRoute = (key, handler) => user(key, (request, ctx, me) =>
     handler(request, ctx, { service: serviceOf(options.artifacts), who: `web:${me.id}`, author: displayName(me) ?? "Collaborator" }));
-  provideArtifactApi(route, ROOT, { accounts: options.accounts });
+  provideArtifactApi(route, ROOT, { accounts: options.accounts, canRequest: true });
+
+  // Always `202 { ok: true }` for a well-formed request: never whether the artifact exists, is readable or was asked for already.
+  route(`POST ${ROOT}/:id/request-access`, async (request, ctx, { service, who, author }) => {
+    const { message: raw } = checked(RequestBody, await bodyOf(request, 4096));
+    const message = raw?.trim();
+    if (message && /[\p{Cs}]|[^\P{Cc}\n\t]/u.test(message)) throw new Refused(400, "invalid_request", "/message: plain text only");
+    const id = new URL(request.url).pathname.split("/")[4] ?? "";
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return json(202, { ok: true });
+    const result = await run(service, { op: "requestAccess", who, id, ...(message && { message }) }, ctx);
+    if ("notify" in result && result.notify && options.onAccessRequest) {
+      await options.onAccessRequest({ id, title: result.notify.title, owner: result.notify.owner, requester: who, name: author, ...(message && { message }) }, ctx)
+        .catch((error: unknown) => ctx.logger.warn("channel-web: an access request's owner could not be told", { error: error instanceof Error ? error.message : String(error) }));
+    }
+    return json(202, { ok: true });
+  });
 
   route(`GET ${ROOT}`, async (request, ctx, { service, who }) => {
     const { limit, offset } = offsetPageOf(request);

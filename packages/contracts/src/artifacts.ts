@@ -41,7 +41,14 @@ export type ArtifactInfo = {
   count?: number;
   /** The head has `thumbnail.png|jpg|webp` (at most 512 KiB) at its bundle root; see `Artifacts.thumbnail`. */
   thumbnail?: true;
+  /** The assistant (agent name) whose tool created it, trusted run data; any reader sees it. */
+  assistant?: string;
+  /** Owner or operator `get` only, when there are any: access requests awaiting a decision. */
+  pendingRequests?: number;
 };
+
+/** A pending access request, for its artifact's owner and operators. `message` is the requester's plain text. */
+export type ArtifactAccessRequest = { id: string; principal: string; message?: string; createdAt: number };
 
 export type ArtifactGalleryItem = { id: string; title: string; src: string; width?: number; height?: number; group?: string };
 
@@ -116,11 +123,24 @@ export type ArtifactAction = { who: string } & (
   | { op: "resolveComment"; id: string; commentId: string; resolved: boolean }
   | { op: "deleteComment"; id: string; commentId: string }
   /** `q`: case-insensitive (ASCII) literal title substring. `owner`: `me` owned, `shared` shared with the caller.
-   * `sort`: `updated` (default) and `created` newest first, `title` A to Z. Filters apply before paging. */
-  | { op: "list"; limit?: number; offset?: number; q?: string; kind?: ArtifactInfo["kind"]; owner?: "me" | "shared"; sort?: "updated" | "created" | "title" }
+   * `sort`: `updated` (default) and `created` newest first, `title` A to Z. `project`: only those shared with
+   * that project that the caller may read (owned, named, or as a current member). Filters apply before paging. */
+  | { op: "list"; limit?: number; offset?: number; q?: string; kind?: ArtifactInfo["kind"]; owner?: "me" | "shared"; sort?: "updated" | "created" | "title"; project?: string }
   /** Only editors and owners may fetch the editable head. Source never enters the published bundle. */
   | { op: "source"; id: string }
-  | ({ op: "create"; id?: never; assistant?: string } & Structured)
+  /** `project`: trusted, from the conversation (never a model or a page). The caller must be a current
+   * member; the artifact is created shared with it as editor (`access = { project, projectRole: "editor" }`). */
+  | ({ op: "create"; id?: never; assistant?: string; project?: string } & Structured)
+  /** A signed-in web person who cannot read `id` asks its owner for access. Never an existence oracle:
+   * an unknown id, one already readable, a duplicate pending request or a rate-limited one (20 stored
+   * per principal per hour) all answer `{ ok: true, requested: true }`; only real requests are stored,
+   * one pending per artifact and principal. `message`: at most 500 characters. */
+  | { op: "requestAccess"; id: string; message?: string }
+  /** Owner or operator: the pending requests, oldest first (at most 100). */
+  | { op: "requests"; id: string }
+  /** Owner or operator: approve (add or update the requester's named grant with `role`, default viewer;
+   * project and other grants unchanged) or deny a pending request. `conflict` once decided or with 64 named readers. */
+  | { op: "decideRequest"; id: string; requestId: string; approve: boolean; role?: ArtifactRole }
   /** Atomically append a rendered revision iff the head is still `expected` and the kind matches.
    * A save by the head's author within 10 minutes of that revision's first save replaces it in place
    * (`coalesced`, same version) unless it is v1, a restore, publicly pinned, invited or commented on. */
@@ -143,6 +163,11 @@ export type ArtifactResult =
   /** `mentioned`: the principals kept from `mentions`, for the channel to notify. */
   | { ok: true; comment: ArtifactComment; mentioned?: string[] }
   | { ok: true; people: string[] }
+  /** `notify` only when a request was stored: for the channel to tell the owner, never for the requester. */
+  | { ok: true; requested: true; notify?: { owner: string; title: string } }
+  | { ok: true; requests: ArtifactAccessRequest[] }
+  /** The decided request; the channel may tell the requester. */
+  | { ok: true; decided: { id: string; principal: string; approved: boolean; role?: ArtifactRole } }
   | { ok: true; resolved: boolean }
   | { ok: false; error: "invalid" | "not_found" | "forbidden" | "conflict" }
   | { ok: true; artifact: ArtifactInfo; source?: JsonValue; coalesced?: boolean }

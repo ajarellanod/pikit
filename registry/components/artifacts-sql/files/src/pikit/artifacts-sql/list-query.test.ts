@@ -204,3 +204,57 @@ test("filters and summaries stay within 100 bindings with many aliases and proje
   expect((await list({ who: ana, also, projects: projects.slice(100), q: "hidden" }))).toEqual([]);
   expect((await list({ who: ana, also, projects: projects.slice(0, 100), q: "hidden" })).map((each) => each.id)).toEqual([other.id]);
 });
+
+test("project: only that project's artifacts the caller may read, filtered before paging, the service asking membership in it alone", async () => {
+  const titles = (items: Artifact[]) => items.map((each) => each.title);
+  const a = await create(ana, html("A p1"));
+  const b = await create(ana, html("B p2"));
+  await create(ana, html("C none"));
+  const d = await create(ben, html("D p1"));
+  const e = await create(ben, html("E p2"));
+  await item({ op: "access", who: ana, projects: ["p1"], id: a.id, access: { project: "p1" } });
+  await item({ op: "access", who: ana, projects: ["p2"], id: b.id, access: { project: "p2" } });
+  await item({ op: "access", who: ben, projects: ["p1"], id: d.id, access: { project: "p1" } });
+  await item({ op: "access", who: ben, projects: ["p2"], id: e.id, access: { project: "p2", readers: [ana] } });
+  expect(titles(await list({ who: ana, projects: ["p1"], project: "p1" }))).toEqual(["D p1", "A p1"]);
+  expect(titles(await list({ who: ana, projects: ["p1"], project: "p1", limit: 1 }))).toEqual(["D p1"]);
+  expect(titles(await list({ who: ana, projects: ["p1"], project: "p1", limit: 1, offset: 1 }))).toEqual(["A p1"]);
+  // Not a member: only what is owned or named.
+  expect(titles(await list({ who: ana, project: "p1" }))).toEqual(["A p1"]);
+  expect(titles(await list({ who: ana, project: "p2" }))).toEqual(["E p2", "B p2"]);
+  expect(titles(await list({ who: "web:cy", project: "p2" }))).toEqual([]);
+  expect(titles(await list({ who: ana, projects: ["p1"], project: "p1", owner: "shared" }))).toEqual(["D p1"]);
+  for (const project of ["", "a b", "x".repeat(129), 7 as unknown as string]) {
+    expect(await run({ op: "list", who: ana, project })).toEqual({ ok: false, error: "invalid" });
+  }
+  // Within 100 bindings with many aliases and projects.
+  const also = Array.from({ length: 15 }, (_, i) => `tg:${i}`);
+  const many = Array.from({ length: 500 }, (_, i) => `p${i}`);
+  expect(titles(await list({ who: ana, also, projects: many, project: "p1", q: "p" }))).toEqual(["D p1", "A p1"]);
+  expect(titles(await list({ who: ana, also, projects: many.slice(0, 60), project: "p1", q: "p", kind: "html", sort: "title" }))).toEqual(["A p1", "D p1"]);
+
+  let members = ["web:cy"];
+  const asked: string[] = [];
+  const projects = {
+    async locate(id: string) { asked.push(id); return id === "p1" || id === "p2" ? id : undefined; },
+    async get(space: string, caller: { principals?: { id: string }[] }) {
+      return members.includes(`web:${caller.principals?.[0]?.id}`) ? { id: space } : undefined;
+    },
+    async list() { throw new Error("a project's page needs no project list"); },
+  } as unknown as ProjectStore;
+  const { service } = createService({
+    domains: ["preview.example.org"], ask: run, blob: () => ({}) as BlobStore, tickets: () => { throw new Error("no preview"); },
+    projects: () => projects, principals: () => undefined,
+  });
+  const listed = async (who: string, project: string) => {
+    const result = await service.run({ op: "list", who, project }, {} as AppContext);
+    return "artifacts" in result ? result.artifacts.map((each) => each.title) : result;
+  };
+  expect(await listed("web:cy", "p1")).toEqual(["D p1", "A p1"]);
+  expect(asked).toEqual(["p1"]);
+  members = [];
+  expect(await listed("web:cy", "p1")).toEqual([]);
+  expect(await listed(ana, "p1")).toEqual(["A p1"]);
+  expect(await listed(ana, "p2")).toEqual(["E p2", "B p2"]);
+  expect(await listed(ana, "bad id")).toEqual({ ok: false, error: "invalid" });
+});

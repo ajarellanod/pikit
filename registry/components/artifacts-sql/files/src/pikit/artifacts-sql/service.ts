@@ -41,6 +41,13 @@ export function galleryItems(bytes: Uint8Array, paths: ReadonlySet<string>): Art
   return items;
 }
 
+/** Whether everyone who can see a conversation in `scope.project` can read `artifact`: its access (an
+ * owner's or operator's view, or `{ access: { project } }` from the index's current project) names that
+ * project, whose current members read it. No project (a personal or group chat): false. */
+export function audienceCovers(artifact: Pick<ArtifactInfo, "access">, scope: { project?: string }): boolean {
+  return scope.project !== undefined && artifact.access?.project === scope.project;
+}
+
 /** At most this many people are offered for mentions. */
 export const MAX_PEOPLE = 50;
 const web = (principal: unknown): principal is string => typeof principal === "string" && /^web:[A-Za-z0-9_-]{1,128}$/.test(principal);
@@ -116,7 +123,14 @@ export function createService(deps: {
     const { who } = action;
     const projects = deps.projects();
     const candidates: string[] = [];
-    if (projects) {
+    const checked = new Map<string, boolean>();
+    if (action.project !== undefined) {
+      // One project: membership in it alone, never the caller's whole project list.
+      if (typeof action.project !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(action.project)) return { ok: false, error: "invalid" };
+      const current = await member(who, action.project, ctx);
+      checked.set(action.project, current);
+      if (current) candidates.push(action.project);
+    } else if (projects) {
       const principals = await identities(who, ctx);
       let cursor: string | undefined;
       do {
@@ -128,7 +142,6 @@ export function createService(deps: {
     const result = await ask({ ...action, projects: candidates.slice(0, 500) }, ctx);
     if (!result.ok) return result;
     if (!("artifacts" in result)) throw new Error("artifacts-sql: unexpected list");
-    const checked = new Map<string, boolean>();
     const artifacts = [];
     for (const item of result.artifacts) {
       const project = item.access?.project;
@@ -185,10 +198,21 @@ export function createService(deps: {
       if (action.op === "publish" && !domains.includes(action.host)) return { ok: false, error: "invalid" };
       const projects = action.op === "get" || action.op === "source" || action.op === "update" || action.op === "people" ||
         action.op === "applySuggestion" || isCommentAction(action) ? await audience(who, action.id, ctx) : [];
-      if (action.op === "access" && action.access.project !== undefined) {
+      if (action.op === "access" && action.access?.project !== undefined) {
         if (!await member(who, action.access.project, ctx)) return { ok: false, error: "forbidden" };
         projects.push(action.access.project);
       }
+      if (action.op === "create" && action.project !== undefined) {
+        if (typeof action.project !== "string" || !action.project) return { ok: false, error: "invalid" };
+        if (!await member(who, action.project, ctx)) return { ok: false, error: "forbidden" };
+        projects.push(action.project);
+      }
+      if (action.op === "requestAccess") {
+        // Only signed-in web people ask; operators already read everything.
+        if (operator || typeof action.id !== "string") return { ok: false, error: "invalid" };
+        return await ask({ op: "requestAccess", who, id: action.id, projects: await audience(who, action.id, ctx), ...(action.message !== undefined && { message: action.message }) }, ctx) as ArtifactResult;
+      }
+      if (action.op === "requests" || action.op === "decideRequest") return await ask({ ...action, projects: [] }, ctx) as ArtifactResult;
       if (action.op === "people") return people(action, projects, ctx);
       // Mentioned principals of a project artifact count only while they are members now.
       const members: string[] = [];
@@ -222,5 +246,8 @@ export function createService(deps: {
       return result;
     },
   };
-  return { service, audience };
+  /** `[project]` when `who` is a current member, else `[]`: the `projects` of an upload's create with `project`. */
+  const membership = async (who: string, project: string, ctx: AppContext): Promise<string[]> =>
+    typeof project === "string" && project && await member(who, project, ctx) ? [project] : [];
+  return { service, audience, membership };
 }
