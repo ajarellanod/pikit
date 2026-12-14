@@ -34,6 +34,10 @@ export type Artifact = Omit<Manifest, "files" | "source"> & {
   count?: number;
   /** The head has a bundle-root thumbnail. */
   thumbnail?: true;
+  /** The creating assistant (artifacts_sql_creators). */
+  assistant?: string;
+  /** Manager `get` only: pending access requests. */
+  pendingRequests?: number;
   /** Internal, stripped by the service: the caller's named grant, kept when a project recheck fails;
    * a gallery whose `artifact.json` count the service must read and record. */
   direct?: Role;
@@ -48,7 +52,11 @@ export type Action =
   | (Identity & CommentAction)
   // Internal membership lookup only. Never forward this action or its answer to a client.
   | { op: "project"; id: string }
-  | (Identity & { op: "create"; manifest: Manifest; assistant?: string })
+  // `project`: created shared with it as editor; it must be in `projects` (the service checked membership).
+  | (Identity & { op: "create"; manifest: Manifest; assistant?: string; project?: string })
+  | (Identity & { op: "requestAccess"; id: string; message?: string })
+  | (Identity & { op: "requests"; id: string })
+  | (Identity & { op: "decideRequest"; id: string; requestId: string; approve: boolean; role?: Role })
   // `apply`: a suggestion's comment id, applied in the same transaction (structured saves only).
   | (Identity & { op: "revise"; id: string; expected: number; manifest: Manifest; apply?: string })
   | (Identity & { op: "suggestion"; id: string; commentId: string })
@@ -71,6 +79,7 @@ export type Action =
 export type Result =
   | Extract<ArtifactResult, { inventory: unknown }>
   | Extract<ArtifactResult, { comments: unknown } | { comment: unknown } | { resolved: boolean }>
+  | Extract<ArtifactResult, { requested: true } | { requests: unknown } | { decided: unknown }>
   | { ok: false; error: "invalid" | "not_found" | "forbidden" | "conflict" }
   | { ok: true; artifact: Artifact; source?: JsonValue; coalesced?: boolean } // source only on the private source action
   | { ok: true; artifacts: Artifact[] } // list

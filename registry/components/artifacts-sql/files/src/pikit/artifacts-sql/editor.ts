@@ -33,7 +33,11 @@ export async function saveStructured(action: Save, projects: string[], ask: Ask,
   const file = { path: "index.html", key: crypto.randomUUID(), size: bytes.length, type: "text/html; charset=utf-8" };
   const manifest = { kind, source, title, entry: file.path, files: [file] };
   await blob.put(file.key, bytes, { contentType: file.type });
-  const result = await ask(action.op === "create" ? { op: "create", who, manifest, ...(action.assistant && { assistant: action.assistant }) } : {
+  // A create's `project` was checked by the service: it is in `projects` only for a current member.
+  const result = await ask(action.op === "create" ? {
+    op: "create", who, manifest, ...(action.assistant && { assistant: action.assistant }),
+    ...(action.project !== undefined && { project: action.project, projects }),
+  } : {
     op: "revise", who, projects: projects.length ? await audience(who, action.id, ctx) : [], manifest, id: action.id, expected: action.expected,
     ...(apply !== undefined && { apply }),
   }, ctx);
