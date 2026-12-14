@@ -1,0 +1,229 @@
+/** Only metadata lives here. The trusted uploader has already written immutable private blobs. */
+import { blobKeyProblem, isJsonObject, mediaTypeOf, type SqlDatabase, type SqlStatements } from "@pikit/contracts";
+import type { Action, Artifact, ArtifactFile, Identity, Manifest, Result } from "./types.ts";
+
+const ITEMS = "artifacts_sql_items";
+const VERSIONS = "artifacts_sql_versions";
+const FILES = "artifacts_sql_files";
+const READERS = "artifacts_sql_readers";
+const schema = [
+  `CREATE TABLE IF NOT EXISTS ${ITEMS} (id TEXT PRIMARY KEY, owner TEXT NOT NULL, version INTEGER NOT NULL,
+    created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, project TEXT, host TEXT, token TEXT UNIQUE, pinned INTEGER, expires_at BIGINT)`,
+  `CREATE INDEX IF NOT EXISTS ${ITEMS}_owner ON ${ITEMS} (owner)`,
+  `CREATE INDEX IF NOT EXISTS ${ITEMS}_project ON ${ITEMS} (project)`,
+  `CREATE TABLE IF NOT EXISTS ${READERS} (id TEXT NOT NULL, principal TEXT NOT NULL, PRIMARY KEY (id, principal))`,
+  `CREATE INDEX IF NOT EXISTS ${READERS}_principal ON ${READERS} (principal, id)`,
+  `CREATE TABLE IF NOT EXISTS ${VERSIONS} (id TEXT NOT NULL, version INTEGER NOT NULL, title TEXT NOT NULL,
+    kind TEXT NOT NULL, entry TEXT NOT NULL, PRIMARY KEY (id, version))`,
+  `CREATE TABLE IF NOT EXISTS ${FILES} (id TEXT NOT NULL, version INTEGER NOT NULL, position INTEGER NOT NULL,
+    path TEXT NOT NULL, key TEXT NOT NULL, size BIGINT NOT NULL, type TEXT NOT NULL, PRIMARY KEY (id, version, path))`,
+];
+
+const invalid = { ok: false, error: "invalid" } as const;
+const missing = { ok: false, error: "not_found" } as const;
+const forbidden = { ok: false, error: "forbidden" } as const;
+const random = () => [...crypto.getRandomValues(new Uint8Array(24))].map((n) => n.toString(16).padStart(2, "0")).join("");
+const clean = (s: string, max: number) => typeof s === "string" && s.length > 0 && s.length <= max && !/[\p{Cc}\p{Cs}]/u.test(s);
+const text = (s: string, max = 256) => clean(s, max) && s.trim() === s;
+const ids = (values: string[], max: number) => Array.isArray(values) && values.length <= max && values.every((s) => text(s));
+const version = (n: number) => Number.isSafeInteger(n) && n >= 1 && n <= 2_147_483_647;
+const host = (s: string) => text(s, 253) && s.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+// Decoded, relative URL paths only. Never decode again or silently normalize a path.
+const path = (s: string) => clean(s, 512) && !s.includes("\\") && s.split("/").every((part) => part !== "" && !part.startsWith("."));
+
+function complete(m: Manifest): boolean {
+  if (!m || !text(m.title) || (m.kind !== "html" && m.kind !== "gallery") || !path(m.entry)) return false;
+  if (!Array.isArray(m.files) || !m.files.length || m.files.length > 3000) return false;
+  const paths = new Set<string>();
+  let bytes = 0;
+  for (const f of m.files) {
+    if (!f || !path(f.path) || paths.has(f.path) || blobKeyProblem(f.key)) return false;
+    if (!Number.isSafeInteger(f.size) || f.size < 0) return false;
+    if (!text(f.type, 255) || !/^[ -~]+$/.test(f.type) || !mediaTypeOf(f.type)) return false;
+    bytes += f.size;
+    paths.add(f.path);
+  }
+  return paths.has(m.entry) && bytes <= 500 * 1024 * 1024;
+}
+
+async function append(tx: SqlStatements, id: string, n: number, m: Manifest, now: number, owner: string): Promise<void> {
+  await tx.run(`INSERT INTO ${VERSIONS} (id, version, title, kind, entry) VALUES (?, ?, ?, ?, ?)`, [id, n, m.title, m.kind, m.entry]);
+  // Seven bindings per file, at most 100 per statement on a Durable Object.
+  for (let i = 0; i < m.files.length; i += 14) {
+    const batch = m.files.slice(i, i + 14);
+    const values = batch.map(() => "(?, ?, ?, ?, ?, ?, ?)").join(",");
+    const { changes } = await tx.run(
+      `INSERT INTO ${FILES} (id, version, position, path, key, size, type) VALUES ${values}`,
+      batch.flatMap((f, j) => [id, n, i + j, f.path, f.key, f.size, f.type]),
+    );
+    if (changes !== batch.length) throw new Error("artifacts-sql: incomplete file batch");
+  }
+  // The head only moves once all the rows exist. Publication is a separate pointer.
+  if (n === 1) await tx.run(`INSERT INTO ${ITEMS} (id, owner, version, created_at, updated_at) VALUES (?, ?, 1, ?, ?)`, [id, owner, now, now]);
+  else await tx.run(`UPDATE ${ITEMS} SET version = ?, updated_at = ? WHERE id = ?`, [n, now, id]);
+}
+
+type Head = Omit<Manifest, "files"> & {
+  id: string; owner: string; version: number; created_at: number; updated_at: number; project: string | null;
+  host: string | null; token: string | null; pinned: number | null; expires_at: number | null;
+};
+const marks = (values: string[]) => values.map(() => "?").join(",");
+
+/** The same exact-match predicate for one id and a page. Filter before LIMIT, not after it. */
+async function visible(tx: SqlStatements, caller: Identity, now: number, id?: string, limit = 1, offset = 0): Promise<Artifact[]> {
+  const people = [caller.who, ...(caller.also ?? [])];
+  const projects = caller.projects ?? [];
+  // With more projects than fit alongside the principals in 100 bindings, check membership
+  // on bounded pages of candidates, counting only accessible rows towards the requested page.
+  const many = projects.length > 64;
+  const membership = many ? "OR a.project IS NOT NULL" : projects.length ? `OR a.project IN (${marks(projects)})` : "";
+  const params = [...people, ...people, ...(many ? [] : projects)];
+  if (id !== undefined) params.push(id);
+  const rows: Head[] = [];
+  let skip = many ? offset : 0;
+  const size = many ? 100 : limit;
+  for (let start = many ? 0 : offset; rows.length < limit; start += size) {
+    const batch = await tx.query<Head>(
+      `SELECT a.*, v.title, v.kind, v.entry FROM ${ITEMS} a JOIN ${VERSIONS} v ON v.id = a.id AND v.version = a.version
+       WHERE (a.owner IN (${marks(people)}) OR a.id IN (SELECT id FROM ${READERS} WHERE principal IN (${marks(people)}))
+         ${membership}) ${id !== undefined ? "AND a.id = ?" : ""}
+       ORDER BY a.updated_at DESC, a.id LIMIT ? OFFSET ?`, [...params, size, start],
+    );
+    for (const row of batch) {
+      if (many && row.project !== null && !people.includes(row.owner) && !projects.includes(row.project)) continue;
+      if (skip > 0) skip--;
+      else rows.push(row);
+      if (rows.length === limit) break;
+    }
+    if (batch.length < size) break;
+  }
+  const ownedIds = rows.filter((r) => people.includes(r.owner) && r.project === null).map((r) => r.id);
+  const readers = ownedIds.length ? await tx.query<{ id: string; principal: string }>(
+    `SELECT id, principal FROM ${READERS} WHERE id IN (${marks(ownedIds)}) ORDER BY principal`, ownedIds,
+  ) : [];
+  return rows.map((r) => {
+    const { id, title, entry, kind, version, created_at: createdAt, updated_at: updatedAt } = r;
+    const item: Artifact = { id, title, entry, kind, version, createdAt, updatedAt, owned: people.includes(r.owner) };
+    if (r.project !== null) item.access = { project: r.project };
+    if (item.owned) {
+      const shared = readers.filter((row) => row.id === id).map((row) => row.principal);
+      item.access ??= shared.length ? { readers: shared } : {};
+      if (r.host && r.token && r.pinned && (r.expires_at === null || r.expires_at > now)) {
+        item.publication = { host: r.host, token: r.token, version: r.pinned, ...(r.expires_at !== null && { expiresAt: r.expires_at }) };
+      }
+    }
+    return item;
+  });
+}
+
+async function resolve(tx: SqlStatements, a: Extract<Action, { op: "resolve" }>, now: number): Promise<Result> {
+  if (a.path !== undefined && a.path !== "" && !path(a.path)) return invalid;
+  const requested = a.path || null;
+  const select = `SELECT f.path, f.key, f.size, f.type FROM ${FILES} f JOIN ${VERSIONS} v ON v.id = f.id AND v.version = f.version`;
+  let file: ArtifactFile | undefined;
+  if ("host" in a || "token" in a) {
+    if (!("host" in a) || "who" in a || "id" in a || "version" in a || !host(a.host) || !text(a.token)) return invalid;
+    [file] = await tx.query<ArtifactFile>(
+      `${select} JOIN ${ITEMS} a ON a.id = f.id AND a.pinned = f.version
+       WHERE a.host = ? AND a.token = ? AND (a.expires_at IS NULL OR a.expires_at > ?) AND f.path = COALESCE(?, v.entry)`,
+      [a.host, a.token, now, requested],
+    );
+  } else {
+    // Only reached after visible() has checked the caller for this id, in this transaction.
+    [file] = await tx.query<ArtifactFile>(`${select} WHERE f.id = ? AND f.version = ? AND f.path = COALESCE(?, v.entry)`, [a.id, a.version, requested]);
+  }
+  return file ? { ok: true, file } : missing;
+}
+
+async function execute(tx: SqlStatements, a: Action): Promise<Result> {
+  const now = Date.now();
+  if (!isJsonObject(a)) return invalid;
+  if (a.op === "project") {
+    if (!text(a.id)) return invalid;
+    const [row] = await tx.query<{ project: string | null }>(`SELECT project FROM ${ITEMS} WHERE id = ?`, [a.id]);
+    return row?.project ? { ok: true, project: row.project } : { ok: true };
+  }
+  if (a.op === "resolve" && "host" in a) return resolve(tx, a, now);
+  if (!text(a.who) || (a.also !== undefined && !ids(a.also, 15)) || (a.projects !== undefined && !ids(a.projects, 500))) return invalid;
+  if (a.op === "list") {
+    const { limit = 50, offset = 0 } = a;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isSafeInteger(offset) || offset < 0) return invalid;
+    return { ok: true, artifacts: await visible(tx, a, now, undefined, limit, offset) };
+  }
+  const id = a.op === "create" ? random() : a.id;
+  if (!text(id)) return invalid;
+  const updated = async (): Promise<Result> => {
+    const [artifact] = await visible(tx, a, now, id);
+    if (!artifact) throw new Error("artifacts-sql: missing head after write");
+    return { ok: true, artifact };
+  };
+  if (a.op === "create") {
+    if (!complete(a.manifest)) return invalid;
+    await append(tx, id, 1, a.manifest, now, a.who);
+    return updated();
+  }
+  const [artifact] = await visible(tx, a, now, id);
+  if (!artifact) return missing;
+  if (a.op === "get") return { ok: true, artifact };
+  if (a.op === "resolve") return version(a.version) ? resolve(tx, a, now) : invalid;
+  if (a.op === "files") {
+    if (!version(a.version)) return invalid;
+    const [meta] = await tx.query<Omit<Manifest, "files">>(`SELECT title, kind, entry FROM ${VERSIONS} WHERE id = ? AND version = ?`, [id, a.version]);
+    if (!meta) return missing;
+    const files = await tx.query<ArtifactFile>(`SELECT path, key, size, type FROM ${FILES} WHERE id = ? AND version = ? ORDER BY position`, [id, a.version]);
+    return { ok: true, manifest: { ...meta, files } };
+  }
+  if (!artifact.owned) return forbidden;
+  switch (a.op) {
+    case "revise":
+      if (!version(a.expected) || !version(a.expected + 1) || !complete(a.manifest)) return invalid;
+      if (artifact.version !== a.expected) return { ok: false, error: "conflict" };
+      await append(tx, id, a.expected + 1, a.manifest, now, a.who);
+      break;
+    case "access": {
+      if (!isJsonObject(a.access) || Object.keys(a.access).some((k) => k !== "readers" && k !== "project")) return invalid;
+      const { project, readers = [] } = a.access;
+      if (!ids(readers, 64) || new Set(readers).size !== readers.length) return invalid;
+      if (project !== undefined) {
+        if (!text(project) || a.access.readers !== undefined) return invalid;
+        if (!a.projects?.includes(project)) return forbidden;
+      }
+      await tx.run(`DELETE FROM ${READERS} WHERE id = ?`, [id]);
+      for (const person of readers) await tx.run(`INSERT INTO ${READERS} (id, principal) VALUES (?, ?)`, [id, person]);
+      await tx.run(`UPDATE ${ITEMS} SET project = ?, updated_at = ? WHERE id = ?`, [project ?? null, now, id]);
+      break;
+    }
+    case "publish": {
+      const { host: domain, version: pin, expiresAt, rotate = false } = a;
+      if (!host(domain) || !version(pin) || typeof rotate !== "boolean" || (expiresAt !== undefined && (!Number.isSafeInteger(expiresAt) || expiresAt <= now))) return invalid;
+      const [exists] = await tx.query(`SELECT id FROM ${VERSIONS} WHERE id = ? AND version = ?`, [id, pin]);
+      if (!exists) return missing;
+      const token = !rotate && artifact.publication?.host === domain ? artifact.publication.token : random();
+      await tx.run(`UPDATE ${ITEMS} SET host = ?, token = ?, pinned = ?, expires_at = ?, updated_at = ? WHERE id = ?`, [domain, token, pin, expiresAt ?? null, now, id]);
+      break;
+    }
+    case "unpublish":
+      await tx.run(`UPDATE ${ITEMS} SET host = NULL, token = NULL, pinned = NULL, expires_at = NULL, updated_at = ? WHERE id = ?`, [now, id]);
+      break;
+    case "remove":
+      for (const table of [FILES, VERSIONS, READERS, ITEMS]) await tx.run(`DELETE FROM ${table} WHERE id = ?`, [id]);
+      return { ok: true, removed: true };
+    default:
+      return invalid;
+  }
+  return updated();
+}
+
+export function createArtifactStore(db: SqlDatabase) {
+  let ready = false;
+  return {
+    async run(action: Action): Promise<Result> {
+      const result = await db.transaction(async (tx) => {
+        if (!ready) for (const statement of schema) await tx.run(statement);
+        return execute(tx, action);
+      });
+      ready = true;
+      return result;
+    },
+  };
+}
