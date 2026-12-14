@@ -118,7 +118,7 @@ export function createArtifactTool(deps: {
   blob(): BlobStore;
   within(context: Context): AppContext;
   /** The optional `principals` directory: maps a non-web sender to their web account. */
-  principals?(): Principals | undefined;
+  principals?: (() => Principals | undefined) | undefined;
   audience(who: string, id: string, ctx: AppContext): Promise<string[]>;
   save(action: ArtifactUpload, context: AppContext): Promise<{ id: string; version: number }>;
 }) {
