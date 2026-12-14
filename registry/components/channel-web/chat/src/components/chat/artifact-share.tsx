@@ -41,6 +41,7 @@ export function ArtifactShare({ detail, loading, reload, close }: { detail: Arti
   const [emails, setEmails] = useState(artifact.emails?.join(",") ?? "");
   const [project, setProject] = useState(artifact.project ?? "");
   const [domain, setDomain] = useState("");
+  const [days, setDays] = useState(publication?.expiresAt ? "7" : "");
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string>();
   const [status, setStatus] = useState<string>();
@@ -61,7 +62,7 @@ export function ArtifactShare({ detail, loading, reload, close }: { detail: Arti
         if (access.emails) setEmails(access.emails.join(","));
         setStatus("Chat access saved.");
       } else if (action === "publish") {
-        await request("POST", `${path}/publish`, { domain, version: artifact.version });
+        await request("POST", `${path}/publish`, { domain, version: artifact.version, ...(days && { expiresDays: Number(days) }) });
         setStatus(`Version ${artifact.version} published.`);
         setDomain("");
       } else {
@@ -123,11 +124,18 @@ export function ArtifactShare({ detail, loading, reload, close }: { detail: Arti
             {!expired && <CopyLink key={publication.url} label="Public link" url={publication.url} />}
           </>
         )}
+        {domains.length > 0 && (
+          <select aria-label="Public link expiry" className="control appearance-auto" value={days} disabled={busy} onChange={(event) => setDays(event.target.value)}>
+            <option value="">No expiration</option>
+            {[1, 7, 30, 90].map((n) => <option key={n} value={n}>Expires in {n} {n === 1 ? "day" : "days"}</option>)}
+          </select>
+        )}
+        {publication && domain && new URL(publication.url).origin !== `https://${domain}` && <p className="text-[13px] text-ink-2">Changing domain revokes the previous public link.</p>}
         {domains.length === 0 ? <p className="text-[12px] text-ink-3">No publishing domains configured.</p> : (
           <div className="flex items-center gap-2">
             <select aria-label="Publishing domain" className="control min-w-0 flex-1 appearance-auto" value={domain} disabled={busy} onChange={(event) => setDomain(event.target.value)}>
               <option value="">Select a domain</option>
-              {domains.map((host) => <option key={host} value={host}>{host}</option>)}
+              {domains.map((host) => <option key={host} value={host}>https://{host}</option>)}
             </select>
             <Button disabled={busy || !domains.includes(domain)} onClick={() => void save("publish")}>Publish v{artifact.version}</Button>
           </div>
