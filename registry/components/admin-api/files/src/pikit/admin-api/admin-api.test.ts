@@ -80,7 +80,7 @@ test("what setup declares: component.json's provides / requires / optional come 
     name: "admin-api",
     provides: ["http.route", "agent.command"],
     requires: ["admin.auth", "agent.observe", "agent.runtime", "conversations.registry", "conversations.directory"],
-    optional: ["outbound.queue", "actor.inbox", "agent.definition", "agent.directory", "agent.tool", "agent.skill", "agent.command"],
+    optional: ["outbound.queue", "actor.inbox", "agent.definition", "agent.directory", "agent.tool", "agent.skill", "agent.command", "artifacts"],
   });
 });
 

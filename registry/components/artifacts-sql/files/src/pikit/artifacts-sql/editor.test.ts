@@ -5,6 +5,7 @@ import { openSqliteDatabase } from "@pikit/pi-adapter/testing";
 import { type DocumentSource, type DocumentV2, isDocument, renderDocument, toDocumentV2 } from "./document.ts";
 import { createService } from "./service.ts";
 import { createArtifactStore } from "./store.ts";
+import type { Manifest } from "./types.ts";
 
 const who = "web:ana";
 const reader = "web:ben";
@@ -106,7 +107,7 @@ test("format 1 documents are read and restored as format 2; uploads never replac
 test("stored designs become html once, in one transaction, keeping their render and dropping the source", async () => {
   const sqlite = openSqliteDatabase(":memory:", { durableObjectLimits: true });
   close.push(() => sqlite.close());
-  const html = { kind: "html", title: "Site", entry: "index.html", files: [{ path: "index.html", key: "render", size: 1, type: "text/html; charset=utf-8" }] } as const;
+  const html: Manifest = { kind: "html", title: "Site", entry: "index.html", files: [{ path: "index.html", key: "render", size: 1, type: "text/html; charset=utf-8" }] };
   const first = await createArtifactStore(sqlite.database).run({ op: "create", who, manifest: html });
   if (!("artifact" in first)) throw new Error("create failed");
   const { id } = first.artifact;
