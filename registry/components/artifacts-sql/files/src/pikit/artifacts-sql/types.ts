@@ -18,6 +18,8 @@ export type Artifact = Omit<Manifest, "files"> & {
   publication?: Publication;
 };
 
+export type Revision = Pick<Artifact, "version" | "title" | "entry" | "kind"> & { createdAt: number | null; author?: string };
+
 export type Action =
   // Internal membership lookup only. Never forward this action or its answer to a client.
   | { op: "project"; id: string }
@@ -27,6 +29,9 @@ export type Action =
   | (Identity & { op: "list"; limit?: number; offset?: number })
   | (Identity & { op: "access"; id: string; access: Access })
   | (Identity & { op: "publish"; id: string; host: string; version: number; expiresAt?: number; rotate?: boolean })
+  | (Identity & { op: "history"; id: string; before?: number; limit?: number })
+  | (Identity & { op: "revision"; id: string; version: number })
+  | (Identity & { op: "restore"; id: string; version: number; expected: number })
   | (Identity & { op: "files"; id: string; version: number })
   // No path (or "") means the pinned version's entry. Never return the key to the browser.
   | (Identity & { op: "resolve"; id: string; version: number; path?: string })
@@ -38,5 +43,8 @@ export type Result =
   | { ok: true; artifacts: Artifact[] } // list
   | { ok: true; project?: string } // project
   | { ok: true; removed: true }
+  | { ok: true; history: Revision[]; nextBefore?: number }
+  | { ok: true; revision: Revision }
+  | { ok: true; restored: number }
   | { ok: true; manifest: Manifest } // files
   | { ok: true; file: ArtifactFile }; // resolve

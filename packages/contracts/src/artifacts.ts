@@ -16,9 +16,20 @@ export type ArtifactInfo = {
   publication?: { host: string; token: string; version: number; expiresAt?: number };
 };
 
+/** Immutable revision metadata. Older saves may lack an exact timestamp or author. */
+export type ArtifactRevision = Pick<ArtifactInfo, "version" | "title" | "entry" | "kind"> & {
+  createdAt: number | null;
+  author?: string;
+};
+
 export type ArtifactAction = { who: string } & (
   | { op: "list"; limit?: number; offset?: number }
   | { op: "get" | "unpublish" | "remove"; id: string }
+  /** Owner only. Newest first, `before` exclusive. `revision` includes a temporary private preview. */
+  | { op: "history"; id: string; before?: number; limit?: number }
+  | { op: "revision"; id: string; version: number }
+  /** Owner only. Copy an older revision to expected + 1 without changing access or publication. */
+  | { op: "restore"; id: string; version: number; expected: number }
   | { op: "access"; id: string; access: NonNullable<ArtifactInfo["access"]> }
   | { op: "publish"; id: string; host: string; version: number; expiresAt?: number; rotate?: boolean }
 );
@@ -27,6 +38,9 @@ export type ArtifactResult =
   | { ok: false; error: "invalid" | "not_found" | "forbidden" | "conflict" }
   | { ok: true; artifact: ArtifactInfo }
   | { ok: true; artifacts: ArtifactInfo[]; nextOffset?: number }
+  | { ok: true; history: ArtifactRevision[]; nextBefore?: number }
+  | { ok: true; revision: ArtifactRevision; preview: string }
+  | { ok: true; restored: number }
   | { ok: true; removed: true };
 
 export interface Artifacts {
