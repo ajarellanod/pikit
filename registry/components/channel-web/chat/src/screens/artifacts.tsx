@@ -3,6 +3,7 @@ import { MediaImage, Page, Trash, ViewGrid } from "iconoir-react";
 import { useState } from "react";
 import { Button } from "@/components/bui/Button";
 import { ConfirmDialog } from "@/components/chat/dialog";
+import { NewArtifact } from "@/components/chat/artifact-editor";
 import { Badge } from "@/components/bui/Badge";
 import EmptyState from "@/components/bui/EmptyState";
 import { LoaderGrid } from "@/components/bui/LoadingState";
@@ -31,11 +32,12 @@ export function ArtifactsScreen() {
       <div key={offset} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-[880px] px-4 pt-6 pb-16 sm:px-8 sm:pt-10">
           <h1 className="text-[20px] font-medium tracking-tight">Artifacts</h1>
-          <p className="mt-1 mb-6 text-[13px] text-ink-3">Pages and galleries from your chats and those shared with you.</p>
+          <p className="mt-1 mb-4 text-[13px] text-ink-3">Your documents, designs, pages and galleries, including those shared with you.</p>
+          {read.data && <NewArtifact />}
           {deletion instanceof Error && <ErrorNote error={deletion} title="Couldn't delete this artifact" />}
           {deletion === "deleted" && <p role="status" className="text-[13px] text-ink-2">Artifact deleted</p>}
           {read.loading ? <Loading /> : read.error ? <ErrorNote error={read.error} title="Couldn't load artifacts" /> : !read.data?.items.length ? (
-            <EmptyState icon={<ViewGrid />} title="No artifacts yet" hint="Ask an assistant to make a page or a gallery in a chat." />
+            <EmptyState icon={<ViewGrid />} title="No artifacts yet" hint="Create a document or design, or ask an assistant to make a page or gallery." />
           ) : (
             <ul className="divide-y divide-line">
               {read.data.items.map((item) => {
@@ -47,7 +49,7 @@ export function ArtifactsScreen() {
                       <div className="min-w-0 flex-1">
                         <span className="block truncate text-[14px] font-medium">{item.title}</span>
                         <span className="block truncate text-[12px] text-ink-3">
-                          {item.kind === "gallery" ? "Gallery" : "HTML"} · v{item.version} · {item.owner ? "Yours" : "Shared"} · {formatAgo(item.updatedAt)}
+                          {{ gallery: "Gallery", html: "HTML", document: "Document", design: "Design" }[item.kind]} · v{item.version} · {item.owner ? "Yours" : "Shared"} · {formatAgo(item.updatedAt)}
                         </span>
                       </div>
                       <Badge>{visibilityOf(item)}</Badge>

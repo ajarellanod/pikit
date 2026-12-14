@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/bui/Button";
 import { LoaderGrid } from "@/components/bui/LoadingState";
 import { ArtifactShare } from "./artifact-share";
+import { ArtifactEditor } from "./artifact-editor";
 import { ErrorNote } from "@/components/pikit/error-note";
 import { type ArtifactDetail, ARTIFACTS_PATH, artifactPath, visibilityOf } from "@/lib/artifacts";
 import { useGet } from "@/lib/client";
@@ -17,8 +18,9 @@ function PageTitle({ title }: { title: string }) {
 function Viewer({ id, close }: { id: string; close?: () => void }) {
   const read = useGet<ArtifactDetail>(artifactPath(id));
   const [sharing, setSharing] = useState(false);
-  const detail = read.error ? undefined : read.data;
+  const detail = read.data;
   const item = detail?.artifact;
+  const editable = item && (item.kind === "document" || item.kind === "design") && (item.owner || item.role === "editor");
   return (
     <>
       {!close && <PageTitle title={item?.title ?? "Artifact"} />}
@@ -42,10 +44,11 @@ function Viewer({ id, close }: { id: string; close?: () => void }) {
         )}
       </header>
       {sharing && detail?.artifact.owner && <ArtifactShare detail={detail} loading={read.loading} reload={read.reload} close={() => setSharing(false)} />}
-      {read.error ? (
-        <div className="p-5"><ErrorNote error={read.error} title="Couldn't open this artifact" /></div>
-      ) : !detail ? (
+      {read.error && <div className="p-5"><ErrorNote error={read.error} title="Couldn't open this artifact" /></div>}
+      {read.error && !editable ? null : !detail ? (
         <div role="status" className="flex items-center justify-center gap-2 py-8 text-[13px] text-ink-3"><LoaderGrid /> Loading</div>
+      ) : editable ? (
+        <ArtifactEditor key={id} detail={detail} reload={read.reload} />
       ) : (
         <iframe key={read.at} title={detail.artifact.title} sandbox="allow-scripts allow-downloads" referrerPolicy="no-referrer" src={detail.preview} className="min-h-0 w-full flex-1 border-0 bg-white" />
       )}
@@ -54,7 +57,7 @@ function Viewer({ id, close }: { id: string; close?: () => void }) {
 }
 
 export function ArtifactScreen({ id }: { id: string }) {
-  return <main className="flex h-dvh min-w-0 flex-col bg-page text-ink"><Viewer id={id} /></main>;
+  return <main className="flex h-dvh min-w-0 flex-col bg-page text-ink"><Viewer key={id} id={id} /></main>;
 }
 
 /** Use the same breakpoint as Context. On smaller screens keep the conversation mounted behind a modal. */

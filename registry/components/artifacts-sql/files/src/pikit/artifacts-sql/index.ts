@@ -3,6 +3,7 @@ import type { JsonValue } from "@pikit/contracts";
 import Type, { type Static } from "typebox";
 import { webCaller } from "./caller.ts";
 import { contentRoute } from "./content.ts";
+import { createEditorTool } from "./editor-tool.ts";
 import { type Ask, createService } from "./service.ts";
 import { createArtifactStore } from "./store.ts";
 import { createTickets, type Tickets } from "./tickets.ts";
@@ -33,7 +34,7 @@ function setupService(pikit: Pikit, config: Static<typeof Config>) {
   pikit.provide("artifacts", service);
   pikit.provideKeyed("http.route", "GET /artifact-content/*", contentRoute({ ...common, audience }));
   return {
-    ask, audience, blob, origin: () => origin,
+    ask, audience, blob, service, origin: () => origin,
     async start() {
       const app = new URL((await secrets.get().get(config.publicUrlKey)) || "http://localhost:8787");
       if (app.protocol !== "https:" && !(app.protocol === "http:" && ["localhost", "127.0.0.1"].includes(app.hostname))) throw new Error("artifacts-sql: invalid application origin");
@@ -59,12 +60,14 @@ export default defineComponent({
   name: "artifacts-sql",
   config: Config,
   setup(pikit, config) {
-    const { start, ask, audience, blob, origin } = setupService(pikit, config);
+    const { start, ask, audience, blob, origin, service } = setupService(pikit, config);
     const sql = pikit.use("storage.sql");
     const inbox = pikit.use("actor.inbox");
     pikit.use("execution");
     pikit.useOptional("workspace");
     let app: AppContext;
+    const edit = createEditorTool({ service, origin, within: (context) => app.derive(() => context) });
+    pikit.provideKeyed("agent.tool", "artifact_edit", { ...edit, replay: "unsafe", summary: "Reads and edits structured documents and designs" });
     const save = createArtifactTool({
       blob, origin, within: (context) => app.derive(() => context),
       async save({ id, version, ...manifest }, ctx) {

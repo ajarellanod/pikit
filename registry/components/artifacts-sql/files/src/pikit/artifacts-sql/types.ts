@@ -1,16 +1,16 @@
 /** Internal JSON RPC only. The caller authenticates identities and project membership,
  * chooses a configured host, and supplies private blob keys from completed uploads. */
-import type { ArtifactInfo } from "@pikit/contracts";
+import type { ArtifactInfo, JsonValue } from "@pikit/contracts";
 
 export type Identity = { who: string; also?: string[]; projects?: string[] };
 export type ArtifactFile = { path: string; key: string; size: number; type: string };
-export type Manifest = { title: string; kind: "html" | "gallery"; entry: string; files: ArtifactFile[] };
+export type Manifest = { title: string; kind: ArtifactInfo["kind"]; entry: string; files: ArtifactFile[]; source?: JsonValue };
 /** Replace the whole audience. {} means private; readers and project are mutually exclusive. */
 export type Access = NonNullable<ArtifactInfo["access"]>;
 export type Role = NonNullable<ArtifactInfo["role"]>;
 /** expiresAt and other timestamps are epoch milliseconds. */
 export type Publication = { host: string; token: string; version: number; expiresAt?: number };
-export type Artifact = Omit<Manifest, "files"> & {
+export type Artifact = Omit<Manifest, "files" | "source"> & {
   id: string;
   version: number;
   createdAt: number;
@@ -27,7 +27,7 @@ export type Action =
   | { op: "project"; id: string }
   | (Identity & { op: "create"; manifest: Manifest })
   | (Identity & { op: "revise"; id: string; expected: number; manifest: Manifest })
-  | (Identity & { op: "get" | "unpublish" | "remove"; id: string })
+  | (Identity & { op: "get" | "source" | "unpublish" | "remove"; id: string })
   | (Identity & { op: "list"; limit?: number; offset?: number })
   | (Identity & { op: "access"; id: string; access: Access })
   | (Identity & { op: "publish"; id: string; host: string; version: number; expiresAt?: number; rotate?: boolean })
@@ -38,7 +38,7 @@ export type Action =
 
 export type Result =
   | { ok: false; error: "invalid" | "not_found" | "forbidden" | "conflict" }
-  | { ok: true; artifact: Artifact } // create, revise, get, access, publish, unpublish
+  | { ok: true; artifact: Artifact; source?: JsonValue } // source only on the private source action
   | { ok: true; artifacts: Artifact[] } // list
   | { ok: true; project?: string } // project
   | { ok: true; removed: true }

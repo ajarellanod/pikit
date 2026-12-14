@@ -17,7 +17,7 @@ export type ArtifactRole = "viewer" | "commenter" | "editor";
 export interface Artifact {
   id: string;
   title: string;
-  kind: "html" | "gallery";
+  kind: "html" | "gallery" | "document" | "design";
   version: number;
   updatedAt: number;
   owner: boolean;

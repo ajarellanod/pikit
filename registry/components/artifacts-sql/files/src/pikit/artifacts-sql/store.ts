@@ -1,10 +1,12 @@
 /** Only metadata lives here. The trusted uploader has already written immutable private blobs. */
-import { blobKeyProblem, isJsonObject, mediaTypeOf, type SqlDatabase, type SqlStatements } from "@pikit/contracts";
+import { blobKeyProblem, isJsonObject, mediaTypeOf, type JsonValue, type SqlDatabase, type SqlStatements } from "@pikit/contracts";
+import { validSource } from "./editor.ts";
 import type { Action, Artifact, ArtifactFile, Identity, Manifest, Result, Role } from "./types.ts";
 
 const ITEMS = "artifacts_sql_items";
 const VERSIONS = "artifacts_sql_versions";
 const FILES = "artifacts_sql_files";
+const SOURCES = "artifacts_sql_sources";
 const READERS = "artifacts_sql_readers";
 const schema = [
   `CREATE TABLE IF NOT EXISTS ${ITEMS} (id TEXT PRIMARY KEY, owner TEXT NOT NULL, version INTEGER NOT NULL,
@@ -15,6 +17,7 @@ const schema = [
   `CREATE INDEX IF NOT EXISTS ${READERS}_principal ON ${READERS} (principal, id)`,
   `CREATE TABLE IF NOT EXISTS ${VERSIONS} (id TEXT NOT NULL, version INTEGER NOT NULL, title TEXT NOT NULL,
     kind TEXT NOT NULL, entry TEXT NOT NULL, PRIMARY KEY (id, version))`,
+  `CREATE TABLE IF NOT EXISTS ${SOURCES} (id TEXT NOT NULL, version INTEGER NOT NULL, source TEXT NOT NULL, PRIMARY KEY (id, version))`,
   `CREATE TABLE IF NOT EXISTS ${FILES} (id TEXT NOT NULL, version INTEGER NOT NULL, position INTEGER NOT NULL,
     path TEXT NOT NULL, key TEXT NOT NULL, size BIGINT NOT NULL, type TEXT NOT NULL, PRIMARY KEY (id, version, path))`,
 ];
@@ -44,8 +47,11 @@ const host = (s: string) => text(s, 253) && s.split(".").every((label) => /^[a-z
 const path = (s: string) => clean(s, 512) && !s.includes("\\") && s.split("/").every((part) => part !== "" && !part.startsWith("."));
 
 function complete(m: Manifest): boolean {
-  if (!m || !text(m.title) || (m.kind !== "html" && m.kind !== "gallery") || !path(m.entry)) return false;
+  if (!m || !text(m.title) || !path(m.entry)) return false;
   if (!Array.isArray(m.files) || !m.files.length || m.files.length > 3000) return false;
+  if (m.kind === "html" || m.kind === "gallery") {
+    if (m.source !== undefined) return false;
+  } else if (!validSource(m.kind, m.source) || m.files.length !== 1 || m.entry !== "index.html" || m.files[0]?.type !== "text/html; charset=utf-8") return false;
   const paths = new Set<string>();
   let bytes = 0;
   for (const f of m.files) {
@@ -60,6 +66,7 @@ function complete(m: Manifest): boolean {
 
 async function append(tx: SqlStatements, id: string, n: number, m: Manifest, now: number, owner: string): Promise<void> {
   await tx.run(`INSERT INTO ${VERSIONS} (id, version, title, kind, entry) VALUES (?, ?, ?, ?, ?)`, [id, n, m.title, m.kind, m.entry]);
+  if (m.source !== undefined) await tx.run(`INSERT INTO ${SOURCES} (id, version, source) VALUES (?, ?, ?)`, [id, n, JSON.stringify(m.source)]);
   // Seven bindings per file, at most 100 per statement on a Durable Object.
   for (let i = 0; i < m.files.length; i += 14) {
     const batch = m.files.slice(i, i + 14);
@@ -75,7 +82,12 @@ async function append(tx: SqlStatements, id: string, n: number, m: Manifest, now
   else await tx.run(`UPDATE ${ITEMS} SET version = ?, updated_at = ? WHERE id = ?`, [n, now, id]);
 }
 
-type Head = Omit<Manifest, "files"> & {
+async function sourceOf(tx: SqlStatements, id: string, version: number): Promise<JsonValue | undefined> {
+  const [row] = await tx.query<{ source: string }>(`SELECT source FROM ${SOURCES} WHERE id = ? AND version = ?`, [id, version]);
+  return row ? JSON.parse(row.source) : undefined;
+}
+
+type Head = Omit<Manifest, "files" | "source"> & {
   id: string; owner: string; version: number; created_at: number; updated_at: number; project: string | null;
   project_role: Role;
   host: string | null; token: string | null; pinned: number | null; expires_at: number | null;
@@ -188,20 +200,27 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
   const [artifact] = await visible(tx, a, now, id);
   if (!artifact) return missing;
   if (a.op === "get") return { ok: true, artifact };
+  if (a.op === "source") {
+    if (!artifact.owned && artifact.role !== "editor") return forbidden;
+    const source = await sourceOf(tx, id, artifact.version);
+    return source === undefined ? missing : { ok: true, artifact, source };
+  }
   if (a.op === "resolve" || a.op === "files") {
     if (!version(a.version)) return invalid;
     // A new invitation must not unlock old content, even through an outstanding preview ticket.
     if (!artifact.owned && a.version !== artifact.version) return missing;
     if (a.op === "resolve") return resolve(tx, a, now);
-    const [meta] = await tx.query<Omit<Manifest, "files">>(`SELECT title, kind, entry FROM ${VERSIONS} WHERE id = ? AND version = ?`, [id, a.version]);
+    const [meta] = await tx.query<Omit<Manifest, "files" | "source">>(`SELECT title, kind, entry FROM ${VERSIONS} WHERE id = ? AND version = ?`, [id, a.version]);
     if (!meta) return missing;
     const files = await tx.query<ArtifactFile>(`SELECT path, key, size, type FROM ${FILES} WHERE id = ? AND version = ? ORDER BY position`, [id, a.version]);
-    return { ok: true, manifest: { ...meta, files } };
+    const source = artifact.owned ? await sourceOf(tx, id, a.version) : undefined;
+    return { ok: true, manifest: { ...meta, files, ...(source !== undefined && { source }) } };
   }
   if (!artifact.owned && !(a.op === "revise" && artifact.role === "editor")) return forbidden;
   switch (a.op) {
     case "revise":
       if (!version(a.expected) || !version(a.expected + 1) || !complete(a.manifest)) return invalid;
+      if (artifact.kind !== a.manifest.kind && (a.manifest.source !== undefined || artifact.kind === "document" || artifact.kind === "design")) return invalid;
       if (artifact.version !== a.expected) return { ok: false, error: "conflict" };
       await append(tx, id, a.expected + 1, a.manifest, now, a.who);
       break;
@@ -237,7 +256,7 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
       await tx.run(`UPDATE ${ITEMS} SET host = NULL, token = NULL, pinned = NULL, expires_at = NULL, updated_at = ? WHERE id = ?`, [now, id]);
       break;
     case "remove":
-      for (const table of [FILES, VERSIONS, READERS, ITEMS]) await tx.run(`DELETE FROM ${table} WHERE id = ?`, [id]);
+      for (const table of [SOURCES, FILES, VERSIONS, READERS, ITEMS]) await tx.run(`DELETE FROM ${table} WHERE id = ?`, [id]);
       return { ok: true, removed: true };
     default:
       return invalid;
