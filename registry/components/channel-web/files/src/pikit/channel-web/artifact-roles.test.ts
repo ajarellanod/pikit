@@ -10,7 +10,7 @@ test("roles follow verified grants; details expose only the authenticated user's
   const accounts = new FakeAccounts();
   for (const id of ["ana", "ben", "cy"]) accounts.add(id);
   const item = { id: "a", title: "Site", kind: "html" as const, version: 2, updatedAt: 20 };
-  let access: ArtifactInfo["access"] = {};
+  let access: NonNullable<ArtifactInfo["access"]> = {};
   let writes = 0;
   const service: Artifacts = {
     domains: ["preview.example.org"],
