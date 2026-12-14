@@ -13,12 +13,14 @@ export type Artifact = Omit<Manifest, "files"> & {
   createdAt: number;
   updatedAt: number;
   owned: boolean;
-  /** Only an owner sees the audience or publication. */
+  /** Only an owner sees readers or publication. Project readers see { project } for rechecks. */
   access?: Access;
   publication?: Publication;
 };
 
 export type Action =
+  // Internal membership lookup only. Never forward this action or its answer to a client.
+  | { op: "project"; id: string }
   | (Identity & { op: "create"; manifest: Manifest })
   | (Identity & { op: "revise"; id: string; expected: number; manifest: Manifest })
   | (Identity & { op: "get" | "unpublish" | "remove"; id: string })
@@ -34,6 +36,7 @@ export type Result =
   | { ok: false; error: "invalid" | "not_found" | "forbidden" | "conflict" }
   | { ok: true; artifact: Artifact } // create, revise, get, access, publish, unpublish
   | { ok: true; artifacts: Artifact[] } // list
+  | { ok: true; project?: string } // project
   | { ok: true; removed: true }
   | { ok: true; manifest: Manifest } // files
   | { ok: true; file: ArtifactFile }; // resolve
