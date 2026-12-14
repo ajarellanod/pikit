@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type ArtifactAction, type Artifacts, CONVERSATION, RUN_REQUESTS } from "@pikit/contracts";
+import { type ArtifactAction, type Artifacts, CONVERSATION, RUN_REQUESTS, type RunRequest } from "@pikit/contracts";
 import { type AppContext, BACKGROUND_CONTEXT, type Context, withContextValue } from "@pikit/core";
 import type { ToolExecutionApi } from "@pikit/pi-adapter/tools";
 import { createEditorTool } from "./editor-tool.ts";
@@ -43,13 +43,62 @@ test("artifact_edit denies shared or unknown contexts before accessing service, 
   expect(calls).toHaveLength(0);
 });
 
+const dashboard = { key: "opaque", conversationId: "c", channel: "dashboard", space: "dashboard:operator:ops", agent: "writer" };
+const operator = { requestId: "dashboard:1", sender: { channel: "dashboard", id: "ops" } };
+const requests = (items: RunRequest[]) => withContextValue(RUN_REQUESTS, { list: async () => items }, BACKGROUND_CONTEXT);
+
+test("only one proven operator in their own dashboard conversation may create, read and revise", async () => {
+  const { run, calls } = fixture();
+  const ctx = withContextValue(CONVERSATION, dashboard, requests([operator, { ...operator, requestId: "dashboard:2" }]));
+  const forged = { op: "create", title: "Draft", source: doc, who: "web:bob", assistant: "fake" } as const;
+  const link = `https://chat.example/admin/artifacts-sql/${id}`;
+  expect(JSON.stringify(await run(forged, ctx))).toContain(link);
+  expect(JSON.stringify(await run(read, ctx))).toContain(block.text);
+  expect(JSON.stringify(await run({ ...read, op: "update", source: doc }, ctx))).toContain(link);
+  expect(calls).toEqual([
+    { op: "create", who: "dashboard:ops", assistant: "writer", title: "Draft", kind: "document", source: doc },
+    { op: "source", who: "dashboard:ops", id }, { op: "source", who: "dashboard:ops", id },
+    { op: "update", who: "dashboard:ops", id, expected: 4, title: "Draft", kind: "document", source: doc },
+  ]);
+});
+
+test("dashboard edits refuse follow-ups in user chats, delegation, wrong space, missing proof or a mixed run", async () => {
+  const { run, calls } = fixture();
+  const known = requests([operator]);
+  for (const ctx of [known,
+    withContextValue(CONVERSATION, { ...dashboard, channel: "web", space: "web:ops" }, known),
+    withContextValue(CONVERSATION, { ...dashboard, origin: dashboard }, known),
+    withContextValue(CONVERSATION, { ...dashboard, space: "dashboard:operator:other" }, known),
+    withContextValue(CONVERSATION, dashboard, requests([{ ...operator, requestId: "1" }])),
+    withContextValue(CONVERSATION, dashboard, requests([{ requestId: "dashboard:1" }])),
+    withContextValue(CONVERSATION, dashboard, requests([operator, { requestId: "dashboard:2", sender: { channel: "dashboard", id: "other" } }])),
+    withContextValue(CONVERSATION, dashboard, requests([operator, { requestId: "2", sender: { channel: "web", id: "ops" } }])),
+  ]) await expect(run(read, ctx)).rejects.toThrow();
+  expect(calls).toHaveLength(0);
+});
+
+test("dashboard read and update recheck for steers before disclosing or writing source", async () => {
+  const { run, service, calls } = fixture();
+  const mixed: RunRequest[] = [operator];
+  const ctx = withContextValue(CONVERSATION, dashboard, requests(mixed));
+  const original = service.run;
+  service.run = async (action, ctx) => {
+    mixed.push({ requestId: "dashboard:2" });
+    return original(action, ctx);
+  };
+  await expect(run(read, ctx)).rejects.toThrow("one signed-in");
+  mixed.pop();
+  await expect(run({ ...read, op: "update", source: doc }, ctx)).rejects.toThrow("one signed-in");
+  expect(calls.map(a => a.op)).toEqual(["source", "source"]);
+});
+
 test("creates only new private structured data, not markup, access or publication; returns only revision/link", async () => {
   const { calls, run, tool } = fixture();
   expect([tool.name, tool.replay]).toEqual(["artifact_edit", "unsafe"]);
   await expect(run({ op: "create", title: "bad", source: { kind: "html", html: "<script>" } })).rejects.toThrow("structured");
   const args = { op: "create", title: "Draft", source: design, who: "web:bob", publish: true } as const;
   const result = await run(args);
-  expect(calls).toEqual([{ op: "create", title: "Draft", kind: "design", source: design, who: "web:ana" }]);
+  expect(calls).toEqual([{ op: "create", title: "Draft", kind: "design", source: design, who: "web:ana", assistant: "a" }]);
   expect(JSON.stringify(result)).toContain(`/chat/#/artifacts/${id}`);
   expect(JSON.stringify(result)).not.toMatch(/private-reader|secret|unselected/);
 });
