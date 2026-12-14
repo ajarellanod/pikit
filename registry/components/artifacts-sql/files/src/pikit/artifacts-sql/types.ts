@@ -1,5 +1,8 @@
 /** Internal JSON RPC only. The caller authenticates identities and project membership,
  * chooses a configured host, and supplies private blob keys from completed uploads. */
+import type { ArtifactAction, ArtifactResult } from "@pikit/contracts";
+
+export type CommentAction = Extract<ArtifactAction, { op: "comments" | "comment" | "resolveComment" | "deleteComment" }>;
 export type Identity = { who: string; also?: string[]; projects?: string[] };
 export type ArtifactFile = { path: string; key: string; size: number; type: string };
 export type Manifest = { title: string; kind: "html" | "gallery"; entry: string; files: ArtifactFile[] };
@@ -19,6 +22,7 @@ export type Artifact = Omit<Manifest, "files"> & {
 };
 
 export type Action =
+  | (Identity & CommentAction)
   // Internal membership lookup only. Never forward this action or its answer to a client.
   | { op: "project"; id: string }
   | (Identity & { op: "create"; manifest: Manifest })
@@ -33,6 +37,7 @@ export type Action =
   | { op: "resolve"; host: string; token: string; path?: string };
 
 export type Result =
+  | Extract<ArtifactResult, { comments: unknown } | { comment: unknown } | { resolved: boolean }>
   | { ok: false; error: "invalid" | "not_found" | "forbidden" | "conflict" }
   | { ok: true; artifact: Artifact } // create, revise, get, access, publish, unpublish
   | { ok: true; artifacts: Artifact[] } // list

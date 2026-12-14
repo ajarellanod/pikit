@@ -2,11 +2,14 @@
 import { blobKeyProblem, isJsonObject, mediaTypeOf, type SqlDatabase, type SqlStatements } from "@pikit/contracts";
 import type { Action, Artifact, ArtifactFile, Identity, Manifest, Result } from "./types.ts";
 
+import { COMMENTS, commentSchema, handleComments, isCommentAction } from "./comments.ts";
+
 const ITEMS = "artifacts_sql_items";
 const VERSIONS = "artifacts_sql_versions";
 const FILES = "artifacts_sql_files";
 const READERS = "artifacts_sql_readers";
 const schema = [
+  commentSchema,
   `CREATE TABLE IF NOT EXISTS ${ITEMS} (id TEXT PRIMARY KEY, owner TEXT NOT NULL, version INTEGER NOT NULL,
     created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, project TEXT, host TEXT, token TEXT UNIQUE, pinned INTEGER, expires_at BIGINT)`,
   `CREATE INDEX IF NOT EXISTS ${ITEMS}_owner ON ${ITEMS} (owner)`,
@@ -164,6 +167,7 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
   }
   const [artifact] = await visible(tx, a, now, id);
   if (!artifact) return missing;
+  if (isCommentAction(a)) return handleComments(tx, artifact, a, now);
   if (a.op === "get") return { ok: true, artifact };
   if (a.op === "resolve") return version(a.version) ? resolve(tx, a, now) : invalid;
   if (a.op === "files") {
@@ -206,7 +210,7 @@ async function execute(tx: SqlStatements, a: Action): Promise<Result> {
       await tx.run(`UPDATE ${ITEMS} SET host = NULL, token = NULL, pinned = NULL, expires_at = NULL, updated_at = ? WHERE id = ?`, [now, id]);
       break;
     case "remove":
-      for (const table of [FILES, VERSIONS, READERS, ITEMS]) await tx.run(`DELETE FROM ${table} WHERE id = ?`, [id]);
+      for (const table of [COMMENTS, FILES, VERSIONS, READERS, ITEMS]) await tx.run(`DELETE FROM ${table} WHERE id = ?`, [id]);
       return { ok: true, removed: true };
     default:
       return invalid;

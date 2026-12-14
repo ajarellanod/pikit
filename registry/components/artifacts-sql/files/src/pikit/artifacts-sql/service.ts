@@ -3,6 +3,8 @@ import type { ArtifactAction, ArtifactResult, Artifacts, Principals, ProjectStor
 import type { Action, Result } from "./types.ts";
 import { encodePath, type Tickets } from "./tickets.ts";
 
+import { isCommentAction } from "./comments.ts";
+
 export type Ask = (action: Action, ctx: AppContext) => Promise<Result>;
 
 /** The project index is a list of candidates only. Recheck the owning actor before disclosing even a title. */
@@ -68,13 +70,13 @@ export function createService(deps: {
       if (!who.startsWith("web:") || who.length === 4) return { ok: false, error: "invalid" };
       if (action.op === "list") return list(action, ctx);
       if (action.op === "publish" && !domains.includes(action.host)) return { ok: false, error: "invalid" };
-      const projects = action.op === "get" ? await audience(who, action.id, ctx) : [];
+      const projects = action.op === "get" || isCommentAction(action) ? await audience(who, action.id, ctx) : [];
       if (action.op === "access" && action.access.project !== undefined) {
         if (!await member(who, action.access.project, ctx)) return { ok: false, error: "forbidden" };
         projects.push(action.access.project);
       }
       const result = await ask({ ...action, projects }, ctx);
-      if (!result.ok || "removed" in result) return result;
+      if (!result.ok || "removed" in result || "comments" in result || "comment" in result || "resolved" in result) return result;
       if (!("artifact" in result)) throw new Error("artifacts-sql: unexpected result");
       if (!result.artifact.owned) delete result.artifact.access;
       return result;
