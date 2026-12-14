@@ -76,6 +76,7 @@ import Type from "typebox";
 import { linkOrigin } from "./accounts/links.ts";
 import type { Accounts } from "./accounts/types.ts";
 import { avatarHosts, createAssets } from "./assets.ts";
+import { provideArtifactRoutes } from "./artifact-routes.ts";
 import { createLocalBackend, stateOf } from "./backend.ts";
 import { answerAccountsCalls, answerConversationCalls } from "./calls.ts";
 import { CHAT_FILES } from "./chat-files.ts";
@@ -156,7 +157,8 @@ export function createChannelWeb(options: ChannelWebOptions = {}) {
       const typed = () => allowedCommands(commands, config.commands);
 
       const store = createChatStore(() => sql.get());
-      const assets = createAssets(CHAT_FILES, () => avatarHosts(config.signIn.social));
+      const artifacts = pikit.useOptional("artifacts");
+      const assets = createAssets(CHAT_FILES, () => avatarHosts(config.signIn.social), () => artifacts.get()?.domains[0]);
       /** Every message of a user passes here on a server, and through the accounts actor on Cloudflare. */
       const rate = createRateLimiter(config.messagesPerMinute);
       let declared = false;
@@ -264,6 +266,7 @@ export function createChannelWeb(options: ChannelWebOptions = {}) {
       const chatConfig = (ctx: AppContext) =>
         chatConfigOf({ config, target: limits, settings: liveSettings, agents: agentsOf, commands: () => listAgentCommands(typed()), email: email.get() !== undefined, files: workspace.get() !== undefined || execution.get() !== undefined }, ctx);
 
+      provideArtifactRoutes(pikit, { accounts: accountsNow, artifacts: () => artifacts.get() });
       const projectAccess = provideProjectRoutes(pikit, {
         services: { projects: () => projects.get(), files: () => spaceFiles.get(), memory: () => memory.get(), principals: () => principals.get(), convert: () => convert.get() },
         accounts: accountsNow,
@@ -272,6 +275,7 @@ export function createChannelWeb(options: ChannelWebOptions = {}) {
         chatConfig,
       });
       provideRoutes(pikit, {
+        artifacts: () => artifacts.get() !== undefined,
         accounts: accountsNow,
         backend: () => backend,
         directory: () => conversationDirectory.get(),

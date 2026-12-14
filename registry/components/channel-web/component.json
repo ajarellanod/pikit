@@ -41,7 +41,8 @@
       "space.files",
       "memory",
       "principals",
-      "document.convert"
+      "document.convert",
+      "artifacts"
     ]
   },
   "provides": [
@@ -82,7 +83,8 @@
         "space.files",
         "memory",
         "principals",
-        "document.convert"
+        "document.convert",
+        "artifacts"
       ]
     },
     "worker": {
@@ -100,7 +102,8 @@
         "space.files",
         "memory",
         "principals",
-        "document.convert"
+        "document.convert",
+        "artifacts"
       ]
     }
   },

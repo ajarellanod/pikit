@@ -1236,6 +1236,7 @@ test("what setup declares", async () => {
       "memory",
       "principals",
       "document.convert",
+      "artifacts",
     ],
   });
 });

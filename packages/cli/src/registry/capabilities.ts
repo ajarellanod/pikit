@@ -146,6 +146,12 @@ export const CAPABILITIES: Catalogue = {
     stability: "experimental",
     summary: "Values an operator changes live from the dashboard, read when used: each component declares its own (a schema, defaults).",
   },
+  artifacts: {
+    mode: "single",
+    definedIn: "@pikit/contracts",
+    stability: "experimental",
+    summary: "Versioned web artifacts, their readers and isolated previews, and revocable links to pinned publications.",
+  },
   projects: {
     mode: "single",
     definedIn: "@pikit/contracts",

@@ -234,6 +234,7 @@ export {
   samePrincipal,
 } from "./change.ts";
 export type { Principals } from "./principals.ts";
+export type { ArtifactAction, ArtifactInfo, ArtifactResult, Artifacts } from "./artifacts.ts";
 export type {
   Caller,
   DocumentInput,

@@ -1,0 +1,13 @@
+# artifacts-sql
+
+Install `channel-web`, `storage.blob`, execution, SQL and a mailbox, then `pikit add artifacts-sql`. Add `artifact_save` to the agents that should save work. Use the same `domains: ["preview.example.org"]` config in `artifacts-sql` and `artifacts-sql-worker` (durable only). Set `PIKIT_PUBLIC_URL` (or the secret named by `publicUrlKey`) to the chat origin and use the web channel's `CHANNEL_WEB_AUTH_SECRET` (32+ random characters). An empty domain list or the application hostname is refused. No corporate domains or cloud credentials ship with this component.
+
+`artifact_save({path:"dist",title:"Proposal",kind:"html"})` saves a private directory under the execution workspace; default entry `index.html`. To replace the content add `id` and current `version`. The owner opens the returned chat link to share or publish. Up to 3000 files / 500 MiB; the storage provider and platform request limits may impose lower bounds. Hidden entries skipped; links and incomplete uploads rejected. One SQL index actor (`artifacts-sql:index`), private blob namespace `artifacts-sql`. No automatic deletion of orphaned bytes; a lost commit acknowledgement deliberately preserves bytes. Do not expose this namespace publicly.
+
+## Content gateway required
+
+Serve HTTPS on the configured isolated content hosts. Forward only `GET /a/<rest>` to the application's `GET /artifact-content/read`, retaining that exact content hostname and setting `x-artifact-path: <rest>` from the encoded path on the internal request. Discard any incoming client value of this header. Do not forward credentials. Never route the chat application itself on a content host. Never cache responses, log capability URLs, allow service workers or strip the CSP. Preserve the same-token relative 302 for a public nested entry. Serve the first domain's `/a/v/<ticket>/<path>` for one hour, subject to per-file authorization, and any configured domain's `/a/p/<token>/...` only for a publication on that host. Requests with the app hostname fail closed. A server deployment needs a trusted reverse proxy; a durable deployment can use a service binding.
+
+The opaque sandbox allows scripts and downloads, not persistent browser storage or cross-frame DOM inspection. Private bundles should contain their assets: external scripts and media are blocked; public HTML may load HTTPS resources. No upload into the app origin. Sharing an HTML bundle shares **every included file**, not only the entry. Revocation cannot recall a copy already downloaded.
+
+Run `bun test registry/components/artifacts-sql/` and the channel's `artifact-routes.test.ts` from the kit. See `features/artifacts.md` for the design and deferred work.

@@ -1,0 +1,15 @@
+# Artifacts v1 — implementation plan and acceptance criteria
+
+Goal: a web user can keep a multi-file HTML deliverable independent of the chat, invite a reader or a project, and choose when to release a particular revision. Installing the component is optional. The kernel, Pi's loop and the existing file attachment path are unchanged.
+
+1. **Identity and data.** `@pikit/contracts` defines `artifacts`. `artifacts-sql` uses one index actor, with SQL tables for heads, revisions, files and readers. A save stages immutable bytes in `storage.blob`; one SQL transaction validates the complete manifest and moves the head. A stale expected version is a conflict. No partial revision can be opened.
+2. **Creation.** Register `artifact_save` on selected agents. A single web sender is required; the tool does not accept ownership, ACLs or a public flag. A bundle contains only the dedicated directory. Existing brand, gallery and ZIP generators remain project code. A stable `/chat/#/artifacts/<id>` link is not a bearer token.
+3. **Private viewing.** `channel-web` uses the existing authenticated routes and CSRF header. The library and split/standalone viewer ask for metadata and a temporary URL, not storage keys. Only the owner changes the audience: nobody, named verified accounts, or one current project. A project's authoritative record wins over the index. Opening a shared artifact never opens its source chat.
+4. **Publication.** Owner chooses an allowed host, revision and optional expiry. One active public link per artifact; refreshing on the same host keeps the URL. Moving hosts, revoking, deleting or expiry stops subsequent requests, including subresources. A draft update does not update the link. Internal grants are independent of publication. Content is served by an isolated gateway on the configured host, sandboxed and uncached.
+5. **Acceptance.** Test private by default, forged sender, stale save, omitted assets, size and SQL limits, membership removal, forged domain, ticket expiry, revocation and re-publication. Test a real gallery and static site against the deployment gateway before switching traffic. Deploy each project's own host/proxy and verify DNS and legacy URLs separately.
+
+## Deliberate limits
+
+This version supports `html` and `gallery`, not arbitrary editor plug-ins. It is owner-write and shared-read. External clients without accounts can open an explicitly public link, not an email invitation. An artifact is not a knowledge-base document. There is no automatic grant to conversation participants, no shared review database, real-time co-editing, restore UI or per-block AI edits. A future structured format should keep its editable source alongside the render in a revision; it must not infer the editable model from the HTML.
+
+The first provider is experimental. The private viewer URL is a short-lived bearer capability, not a login; never log or share it. Removal revokes access and removes metadata; blob retention and reclamation need a separate operator policy. See the [component README](../registry/components/artifacts-sql/README.md) for the installation and gateway contract.

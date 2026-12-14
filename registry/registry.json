@@ -72,6 +72,15 @@
       ],
       "path": "components/approvals-sql"
     },
+    "artifacts-sql": {
+      "version": "0.0.1",
+      "description": "Private, versioned HTML artifacts and galleries from a workspace, shared with named readers or a project, with revocable publication on isolated content hosts.",
+      "targets": [
+        "server",
+        "durable"
+      ],
+      "path": "components/artifacts-sql"
+    },
     "channel-google-chat": {
       "version": "0.0.1",
       "description": "A Google Chat app of your own (a Workspace add-on) answers in each message's thread: Thinking… written as the model writes, tables and code as cards, photos and files read, questions asked with buttons and forms. On a server or on Cloudflare.",

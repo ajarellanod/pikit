@@ -54,7 +54,7 @@ const AVATARS: Record<string, readonly string[]> = {
 export const avatarHosts = (social: readonly string[]): string[] => [...new Set(social.flatMap((id) => AVATARS[id] ?? []))];
 
 /** What the chat page may load: its own files and API, images of its own and `imageHosts` (avatars), nothing inline but styles. */
-export function cspOf(imageHosts: readonly string[] = []): string {
+export function cspOf(imageHosts: readonly string[] = [], previewHost?: string): string {
   return [
     "default-src 'self'",
     "script-src 'self'",
@@ -66,6 +66,7 @@ export function cspOf(imageHosts: readonly string[] = []): string {
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
+    ...(previewHost ? [`frame-src 'self' https://${previewHost}/a/v/`] : []),
   ].join("; ");
 }
 
@@ -85,9 +86,9 @@ export interface Assets {
 }
 
 /** The page's files `files`, under a CSP whose images may also come from `imageHosts()` (`avatarHosts`; read at the first answer). */
-export function createAssets(files: ChatFiles, imageHosts: () => readonly string[] = () => []): Assets {
+export function createAssets(files: ChatFiles, imageHosts: () => readonly string[] = () => [], previewHost?: () => string | undefined): Assets {
   let csp: string | undefined;
-  const headers = () => ({ "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "content-security-policy": (csp ??= cspOf(imageHosts())) });
+  const headers = () => ({ "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "content-security-policy": (csp ??= cspOf(imageHosts(), previewHost?.())) });
   const decoded = new Map<string, Uint8Array<ArrayBuffer>>();
   const bytes = (path: string): Uint8Array<ArrayBuffer> => {
     let found = decoded.get(path);

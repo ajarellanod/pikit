@@ -28,7 +28,7 @@ for (const c of createChannelConformance(() => myFixture())) test(`${c.group}: $
 | `agent.observe` | single | runtime-pi | admin-api, channel-web, conversations-directory, memory-summaries | `createAgentObserveConformance` |
 | `agent.definition` | keyed | the project | admin-api?, agents-live?, channel-web?, conversations-directory?, execution-gondolin?, execution-remote?, extension-pikit-self?, router-basic?, router-rules?, runtime-pi?, tool-delegate?, tool-notify? | none (`defineAgent` validates) |
 | `agent.directory` | single | agents-live | admin-api?, channel-web?, router-rules?, runtime-pi? | `createAgentDirectoryConformance` |
-| `agent.tool` | keyed | tool-ask-user, tool-bash, tool-delegate, tool-edit, tool-fetch, tool-mcp, tool-notify, tool-read, tool-schedule, tool-websearch-brave, tool-websearch-gemini, tool-write | admin-api?, agents-live?, runtime-pi? | none |
+| `agent.tool` | keyed | artifacts-sql, tool-ask-user, tool-bash, tool-delegate, tool-edit, tool-fetch, tool-mcp, tool-notify, tool-read, tool-schedule, tool-websearch-brave, tool-websearch-gemini, tool-write | admin-api?, agents-live?, runtime-pi? | none |
 | `agent.skill` | keyed | the project | admin-api?, agents-live?, runtime-pi? | none (`defineSkill` validates; runtime-pi checks each key is its skill's name) |
 | `agent.extension` | keyed | extension-approvals, extension-house-rules, extension-pikit-self, extension-tracing, memory-recall, projects-context, tool-space-files | agents-live?, runtime-pi? | none |
 | `mcp.auth` | keyed | tool-mcp-oauth | tool-mcp? | none (tool-mcp-oauth's own tests; one provider) |
@@ -36,16 +36,16 @@ for (const c of createChannelConformance(() => myFixture())) test(`${c.group}: $
 | `conversations.registry` | single | conversations-file, conversations-kv | admin-api, channel-google-chat, channel-http, channel-telegram, channel-telegram-webhook, channel-web, conversations-directory, memory-summaries, scheduler-admit | `createConversationRegistryConformance` |
 | `conversations.directory` | single | conversations-directory | admin-api, channel-google-chat?, channel-web | `createConversationDirectoryConformance` (passed by `createMemoryDirectory` and conversations-directory) |
 | `outbound.queue` | single | outbound-durable | tool-notify, admin-api?, channel-google-chat?, channel-telegram-webhook?, channel-telegram?, channel-web? | `createOutboundQueueConformance` |
-| `storage.sql` | single | storage-do, storage-sqlite | approvals-sql, channel-web, conversations-directory, credentials-do, memory-sql, memory-summaries, projects-sql, provider-failover?, repo-github-app, scheduler-sql, settings-store, storage-kv-sql, tool-mcp-oauth, tool-space-files | `createSqlDatabaseConformance` |
+| `storage.sql` | single | storage-do, storage-sqlite | approvals-sql, artifacts-sql, channel-web, conversations-directory, credentials-do, memory-sql, memory-summaries, projects-sql, provider-failover?, repo-github-app, scheduler-sql, settings-store, storage-kv-sql, tool-mcp-oauth, tool-space-files | `createSqlDatabaseConformance` |
 | `storage.sqlite` | single | storage-do, storage-sqlite | outbound-durable, runtime-pi | `createSqliteDatabaseConformance` |
 | `storage.kv` | single | storage-kv-sql | channel-google-chat, channel-telegram, channel-telegram-webhook, channel-web, conversations-kv, tool-notify, health-registry?, tool-mcp? | `createKeyValueConformance` |
-| `storage.blob` | single | storage-blob-fs, storage-blob-s3 | execution-cloudflare-sandbox, tool-space-files, execution-boat?, execution-gondolin?, workspace-local? | `createBlobConformance` |
-| `actor.mailbox` | single | actors-do, mailbox-local | admin-api, admin-approvals, approvals-sql, channel-google-chat, channel-http, channel-telegram-webhook, channel-web, conversations-directory, credentials-do, memory-sql, projects-sql, provider-failover?, repo-github-app, scheduler-admit, scheduler-routines, settings-store, tool-mcp-oauth, tool-notify, tool-space-files | `createMailboxConformance` |
-| `actor.inbox` | single | actors-do, mailbox-local | admin-api?, admin-approvals, approvals-sql, channel-google-chat?, channel-http?, channel-telegram-webhook, channel-web?, conversations-directory?, credentials-do, memory-sql, projects-sql, provider-failover?, repo-github-app, scheduler-admit, scheduler-routines, settings-store?, tool-mcp-oauth, tool-notify, tool-space-files | `createMailboxConformance` |
+| `storage.blob` | single | storage-blob-fs, storage-blob-s3 | artifacts-sql, execution-cloudflare-sandbox, tool-space-files, execution-boat?, execution-gondolin?, workspace-local? | `createBlobConformance` |
+| `actor.mailbox` | single | actors-do, mailbox-local | admin-api, admin-approvals, approvals-sql, artifacts-sql, channel-google-chat, channel-http, channel-telegram-webhook, channel-web, conversations-directory, credentials-do, memory-sql, projects-sql, provider-failover?, repo-github-app, scheduler-admit, scheduler-routines, settings-store, tool-mcp-oauth, tool-notify, tool-space-files | `createMailboxConformance` |
+| `actor.inbox` | single | actors-do, mailbox-local | admin-api?, admin-approvals, approvals-sql, artifacts-sql, channel-google-chat?, channel-http?, channel-telegram-webhook, channel-web?, conversations-directory?, credentials-do, memory-sql, projects-sql, provider-failover?, repo-github-app, scheduler-admit, scheduler-routines, settings-store?, tool-mcp-oauth, tool-notify, tool-space-files | `createMailboxConformance` |
 | `wakeups` | single | actors-do, wakeups-timers | channel-google-chat, channel-telegram-webhook, channel-web?, conversations-directory?, execution-do?, memory-summaries, outbound-durable, projects-sql, runtime-pi?, scheduler-sql, tool-space-files | `createWakeupsConformance` |
-| `http.route` | keyed | admin-api, admin-approvals, admin-proposals, channel-google-chat, channel-http, channel-telegram-webhook, channel-web, credentials-do, execution-cloudflare-sandbox, execution-serve, health-registry, projects-sql, repo-github-app, settings-store, tool-mcp-oauth | server-bun? | `createHttpRouteConformance` (run by servers) |
+| `http.route` | keyed | admin-api, admin-approvals, admin-proposals, artifacts-sql, channel-google-chat, channel-http, channel-telegram-webhook, channel-web, credentials-do, execution-cloudflare-sandbox, execution-serve, health-registry, projects-sql, repo-github-app, settings-store, tool-mcp-oauth | server-bun? | `createHttpRouteConformance` (run by servers) |
 | `admin.auth` | single | admin-auth-token | admin-api, admin-approvals?, admin-proposals?, channel-web?, credentials-do?, health-registry?, projects-sql?, repo-github-app?, settings-store?, tool-mcp-oauth? | `createAdminAuthConformance` |
-| `secrets` | single | secrets-env, secrets-workers | admin-auth-token, channel-google-chat, channel-http, channel-telegram, channel-telegram-webhook, channel-web, email-resend, email-ses, execution-boat, execution-cloudflare-sandbox, execution-remote, execution-serve, repo-github-app, repo-github-token, storage-blob-s3, tool-websearch-brave, tool-websearch-gemini, execution-gondolin?, extension-tracing?, provider-failover?, runtime-pi?, tool-mcp? | `createSecretStoreConformance` |
+| `secrets` | single | secrets-env, secrets-workers | admin-auth-token, artifacts-sql, channel-google-chat, channel-http, channel-telegram, channel-telegram-webhook, channel-web, email-resend, email-ses, execution-boat, execution-cloudflare-sandbox, execution-remote, execution-serve, repo-github-app, repo-github-token, storage-blob-s3, tool-websearch-brave, tool-websearch-gemini, execution-gondolin?, extension-tracing?, provider-failover?, runtime-pi?, tool-mcp? | `createSecretStoreConformance` |
 | `settings` | single | settings-store | agents-live, channel-google-chat?, channel-web?, repo-github-token?, router-basic?, router-rules?, runtime-pi? | `createSettingsConformance` |
 | `repo.github` | single | repo-github-app, repo-github-token | proposals-github | `createGitHubConformance` |
 | `proposals` | single | proposals-github, proposals-local | admin-proposals, execution-do?, execution-gondolin?, extension-pikit-self? | `createProposalsConformance`, `createProposalsServeConformance` (a `path` remote's `serve`) |
@@ -54,15 +54,16 @@ for (const c of createChannelConformance(() => myFixture())) test(`${c.group}: $
 | `model.complete` | single | runtime-pi | conversations-directory?, memory-summaries | `createModelCompleteConformance` |
 | `model.provider` | keyed | provider-anthropic, provider-failover, provider-faux, provider-openai, provider-openai-compatible, provider-openrouter | agents-live?, provider-failover?, runtime-pi? | none |
 | `model.credentials` | single | credentials-do, credentials-file | provider-failover?, runtime-pi? | `createCredentialStoreConformance` (`@pikit/pi-adapter/testing/neutral`) |
-| `execution` | single | execution-boat, execution-do, execution-gondolin, execution-local, execution-remote | channel-google-chat?, channel-telegram?, channel-telegram-webhook?, channel-web?, tool-edit, tool-read, tool-space-files, tool-write, workspace-local, runtime-pi? | `createDurableExecutionConformance` (`@pikit/pi-adapter/execution/testing`) |
+| `execution` | single | execution-boat, execution-do, execution-gondolin, execution-local, execution-remote | artifacts-sql, channel-google-chat?, channel-telegram?, channel-telegram-webhook?, channel-web?, tool-edit, tool-read, tool-space-files, tool-write, workspace-local, runtime-pi? | `createDurableExecutionConformance` (`@pikit/pi-adapter/execution/testing`) |
 | `execution.shell` | single | execution-boat, execution-do, execution-gondolin, execution-local, execution-remote | tool-bash | same |
 | `approvals` | single | approvals-sql | admin-approvals, extension-approvals | `createApprovalsConformance` (approvals-sql's `conformance.ts`) |
-| `workspace` | single | execution-boat, execution-gondolin, execution-remote, workspace-local | execution-serve, channel-google-chat?, channel-telegram?, channel-telegram-webhook?, channel-web?, runtime-pi?, tool-bash?, tool-edit?, tool-read?, tool-space-files?, tool-write? | `createWorkspaceConformance` (`@pikit/pi-adapter/testing/neutral`) |
+| `workspace` | single | execution-boat, execution-gondolin, execution-remote, workspace-local | execution-serve, artifacts-sql?, channel-google-chat?, channel-telegram?, channel-telegram-webhook?, channel-web?, runtime-pi?, tool-bash?, tool-edit?, tool-read?, tool-space-files?, tool-write? | `createWorkspaceConformance` (`@pikit/pi-adapter/testing/neutral`) |
 | `scheduler` | single | scheduler-sql | scheduler-admit, scheduler-routines, tool-schedule | `createSchedulerConformance` (scheduler-sql's `conformance.ts`; declared by scheduler-sql, below) |
 | `memory` | single | memory-sql | memory-recall, memory-summaries, channel-web?, projects-context?, projects-sql? | `createMemoryConformance` (memory-sql's `conformance.ts`; declared by memory-sql, below) |
-| `projects` | single | projects-sql | projects-context, channel-web?, memory-recall?, tool-space-files? | `createProjectsConformance`, with `changeLogCases` |
+| `artifacts` | single | artifacts-sql | channel-web? | experimental: provider and HTTP cases |
+| `projects` | single | projects-sql | projects-context, artifacts-sql?, channel-web?, memory-recall?, tool-space-files? | `createProjectsConformance`, with `changeLogCases` |
 | `space.files` | single | tool-space-files | channel-web?, projects-context? | `changeLogCases` in its provider's suite (tool-space-files' `space-files.test.ts`, and the workerd lane) |
-| `principals` | single | none | channel-web?, memory-recall? | none (no kit provider: neural-agents' people directory) |
+| `principals` | single | none | artifacts-sql?, channel-web?, memory-recall? | none (no kit provider: neural-agents' people directory) |
 | `document.convert` | single | convert-workers-ai | channel-web?, tool-space-files? | none (one provider: convert-workers-ai's tests against a fake binding) |
 
 Four more suites check behaviour rather than one capability: `createChannelConformance` (what every
@@ -1216,6 +1217,13 @@ change with its author, versions growing, restore exact (an addition, a change, 
 a restore), the earlier entries byte for byte after every operation, and with the optional fixture
 methods a repeat that logs nothing, retention (`gone`), redaction, and a write failing before its
 commit leaving neither item nor entry. `change-log.test.ts` checks the cases catch five broken stores.
+
+### `artifacts` ([artifacts.ts](../packages/contracts/src/artifacts.ts))
+
+Experimental, provided by `artifacts-sql`. A trusted channel identifies a viewer, never a page or model.
+`run` checks ownership and visibility; `preview` issues a temporary viewer ticket for one revision,
+which grants no access after the underlying permission is removed. `domains` lists the configured
+content hosts. Workspace ingestion and blob keys are private to the provider. See [Artifacts](../features/artifacts.md).
 
 ### `projects` ([projects.ts](../packages/contracts/src/projects.ts))
 

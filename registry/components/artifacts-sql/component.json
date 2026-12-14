@@ -1,0 +1,96 @@
+{
+  "$schema": "../../schema/component.schema.json",
+  "name": "artifacts-sql",
+  "version": "0.0.1",
+  "description": "Private, versioned HTML artifacts and galleries from a workspace, shared with named readers or a project, with revocable publication on isolated content hosts.",
+  "targets": [
+    "server",
+    "durable"
+  ],
+  "requires": {
+    "pikit": "0.0.1",
+    "contracts": "0.0.1",
+    "adapter": "0.0.1",
+    "capabilities": [
+      "actor.mailbox",
+      "storage.blob",
+      "secrets",
+      "storage.sql",
+      "actor.inbox",
+      "execution"
+    ]
+  },
+  "optional": {
+    "capabilities": [
+      "projects",
+      "principals",
+      "workspace"
+    ]
+  },
+  "provides": [
+    "artifacts",
+    "http.route",
+    "agent.tool"
+  ],
+  "declares": {
+    "kinds": [
+      "artifacts"
+    ]
+  },
+  "apps": {
+    "worker": "worker"
+  },
+  "halves": {
+    "default": {
+      "provides": [
+        "artifacts",
+        "http.route",
+        "agent.tool"
+      ],
+      "requires": [
+        "actor.mailbox",
+        "storage.blob",
+        "secrets",
+        "storage.sql",
+        "actor.inbox",
+        "execution"
+      ],
+      "optional": [
+        "projects",
+        "principals",
+        "workspace"
+      ]
+    },
+    "worker": {
+      "provides": [
+        "artifacts",
+        "http.route"
+      ],
+      "requires": [
+        "actor.mailbox",
+        "storage.blob",
+        "secrets"
+      ],
+      "optional": [
+        "projects",
+        "principals"
+      ]
+    }
+  },
+  "replay": {
+    "tools": {
+      "artifact_save": "unsafe"
+    }
+  },
+  "dependencies": {
+    "@pikit/contracts": "0.0.1",
+    "@pikit/pi-adapter": "0.0.1",
+    "typebox": "1.3.27"
+  },
+  "files": [
+    {
+      "source": "files/src",
+      "target": "src"
+    }
+  ]
+}

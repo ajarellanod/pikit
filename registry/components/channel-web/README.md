@@ -432,6 +432,10 @@ export const worker = defineApp({ components: [/* … */ channelWebWorker] });
 export default defineApp({ components: [/* … */ channelWeb] });
 ```
 
+## Artifacts (optional)
+
+With `artifacts-sql` configured, `/chat/api/config` includes `artifacts: true`. Signed-in users can list and open artifacts at `/chat/api/artifacts` and `/chat/api/artifacts/:id`; owners replace the audience at `POST .../:id/access`, pin or revoke a public version at `POST` or `DELETE .../:id/publish`, and remove the artifact at `DELETE .../:id`. The page frames only the first configured external preview host under `/a/v/`. See the [gateway and permissions](../artifacts-sql/README.md).
+
 ## The page
 
 `/chat/` serves `chat-files.ts`, the module the page's build writes (`src/chat/`). The kit's copy is

@@ -1,0 +1,88 @@
+import type { AppContext } from "@pikit/core";
+import type { ArtifactAction, ArtifactResult, Artifacts, Principals, ProjectStore } from "@pikit/contracts";
+import type { Action, Result } from "./types.ts";
+import { encodePath, type Tickets } from "./tickets.ts";
+
+export type Ask = (action: Action, ctx: AppContext) => Promise<Result>;
+
+/** The project index is a list of candidates only. Recheck the owning actor before disclosing even a title. */
+export function createService(deps: {
+  domains: readonly string[];
+  ask: Ask;
+  projects(): ProjectStore | undefined;
+  principals(): Principals | undefined;
+  tickets(): Tickets;
+}) {
+  const { ask, domains } = deps;
+  const identities = (who: string, ctx: AppContext) => {
+    const web = { channel: "web", id: who.slice(4) };
+    return deps.principals()?.of(web, ctx) ?? [web];
+  };
+  async function member(who: string, id: string, ctx: AppContext) {
+    const projects = deps.projects();
+    if (!projects) return false;
+    const space = await projects.locate(id, ctx);
+    if (!space) return false;
+    const project = await projects.get(space, { kind: "people", principals: await identities(who, ctx) }, ctx);
+    return project?.id === id && project.archivedAt === undefined && project.removedAt === undefined;
+  }
+  async function audience(who: string, id: string, ctx: AppContext) {
+    const result = await ask({ op: "project", id }, ctx);
+    const project = result.ok && "project" in result && result.project;
+    return project && await member(who, project, ctx) ? [project] : [];
+  }
+  async function list(action: Extract<ArtifactAction, { op: "list" }>, ctx: AppContext): Promise<ArtifactResult> {
+    const { who } = action;
+    const projects = deps.projects();
+    const candidates: string[] = [];
+    if (projects) {
+      const principals = await identities(who, ctx);
+      let cursor: string | undefined;
+      do {
+        const page = await projects.list({ limit: 200, ...(cursor && { cursor }) }, { kind: "people", principals }, ctx);
+        candidates.push(...page.items.map((p) => p.id));
+        cursor = page.next;
+      } while (cursor && candidates.length < 500);
+    }
+    const result = await ask({ ...action, projects: candidates.slice(0, 500) }, ctx);
+    if (!result.ok) return result;
+    if (!("artifacts" in result)) throw new Error("artifacts-sql: unexpected list");
+    const checked = new Map<string, boolean>();
+    const artifacts = [];
+    for (const item of result.artifacts) {
+      const project = item.access?.project;
+      if (!item.owned && project) {
+        if (!checked.has(project)) checked.set(project, await member(who, project, ctx));
+        if (!checked.get(project)) continue;
+        delete item.access;
+      }
+      artifacts.push(item);
+    }
+    const limit = action.limit ?? 50;
+    return { ok: true, artifacts, ...(result.artifacts.length === limit && { nextOffset: (action.offset ?? 0) + limit }) };
+  }
+  const service: Artifacts = {
+    domains,
+    async run(action, ctx) {
+      const { who } = action;
+      if (!who.startsWith("web:") || who.length === 4) return { ok: false, error: "invalid" };
+      if (action.op === "list") return list(action, ctx);
+      if (action.op === "publish" && !domains.includes(action.host)) return { ok: false, error: "invalid" };
+      const projects = action.op === "get" ? await audience(who, action.id, ctx) : [];
+      if (action.op === "access" && action.access.project !== undefined) {
+        if (!await member(who, action.access.project, ctx)) return { ok: false, error: "forbidden" };
+        projects.push(action.access.project);
+      }
+      const result = await ask({ ...action, projects }, ctx);
+      if (!result.ok || "removed" in result) return result;
+      if (!("artifact" in result)) throw new Error("artifacts-sql: unexpected result");
+      if (!result.artifact.owned) delete result.artifact.access;
+      return result;
+    },
+    async preview(who, artifact, ctx) {
+      const ticket = await deps.tickets().seal({ who, id: artifact.id, version: artifact.version }, ctx.clock.now());
+      return `https://${domains[0]}/a/v/${ticket}/${encodePath(artifact.entry)}`;
+    },
+  };
+  return { service, audience };
+}

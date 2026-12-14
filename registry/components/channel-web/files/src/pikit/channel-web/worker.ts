@@ -26,6 +26,7 @@ import type { Accounts } from "./accounts/types.ts";
 import { provideAdminRoutes } from "./admin-routes.ts";
 import type { ChatConfig } from "./api.ts";
 import { avatarHosts, createAssets } from "./assets.ts";
+import { provideArtifactRoutes } from "./artifact-routes.ts";
 import { ACCOUNTS_KEY, CALL } from "./calls.ts";
 import { CHAT_FILES } from "./chat-files.ts";
 import { AUTH_SECRET, Config, configProblem, MIN_AUTH_SECRET, PUBLIC_URL } from "./config.ts";
@@ -55,7 +56,8 @@ export function createChannelWebWorker(wiring: AccountsWiring = BETTER_AUTH) {
       const memory = pikit.useOptional("memory");
       const principals = pikit.useOptional("principals");
       const convert = pikit.useOptional("document.convert");
-      const assets = createAssets(CHAT_FILES, () => avatarHosts(config.signIn.social));
+      const artifacts = pikit.useOptional("artifacts");
+      const assets = createAssets(CHAT_FILES, () => avatarHosts(config.signIn.social), () => artifacts.get()?.domains[0]);
       const backend = createRemoteBackend(() => mailbox.get());
       let accounts: Accounts | undefined;
       let publicUrl: string | undefined;
@@ -82,6 +84,7 @@ export function createChannelWebWorker(wiring: AccountsWiring = BETTER_AUTH) {
       const routed = async (userId: string, ctx: AppContext): Promise<string | undefined> =>
         ((await mailbox.get().call(ACCOUNTS_KEY, CALL.routed, { userId }, ctx)) as { agent?: string }).agent;
 
+      provideArtifactRoutes(pikit, { accounts: accountsNow, artifacts: () => artifacts.get() });
       const projectAccess = provideProjectRoutes(pikit, {
         services: { projects: () => projects.get(), files: () => spaceFiles.get(), memory: () => memory.get(), principals: () => principals.get(), convert: () => convert.get() },
         accounts: accountsNow,
@@ -90,6 +93,7 @@ export function createChannelWebWorker(wiring: AccountsWiring = BETTER_AUTH) {
         chatConfig,
       });
       provideRoutes(pikit, {
+        artifacts: () => artifacts.get() !== undefined,
         accounts: accountsNow,
         backend: () => backend,
         directory: () => directory.get(),

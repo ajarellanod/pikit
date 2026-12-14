@@ -419,6 +419,7 @@ function eventStream(events: AsyncIterable<ChatEvent>, heartbeatMs: number, ctx:
 }
 
 export interface RouteOptions {
+  artifacts?(): boolean;
   /** Read in a handler, never in setup. */
   accounts(): Accounts;
   backend(): ChatBackend;
@@ -583,7 +584,7 @@ export function provideRoutes(pikit: Pikit, options: RouteOptions): void {
       const config = await options.chatConfig(ctx);
       // Whether there are projects is this App's: its routes are where the project store is used.
       const features = options.projects?.features();
-      return json<ChatConfig>(200, features === undefined ? config : { ...config, projects: features });
+      return json<ChatConfig>(200, { ...config, ...(features && { projects: features }), ...(options.artifacts?.() && { artifacts: true }) });
     }),
   );
 
